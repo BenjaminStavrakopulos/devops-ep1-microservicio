@@ -1,0 +1,6 @@
+# Fixture INSEGURO a propósito: el pipeline verifica que las políticas lo rechazan
+FROM node
+ADD https://example.com/x.sh /x.sh
+ENV DB_PASSWORD=no-es-real
+USER root
+CMD ["node"]

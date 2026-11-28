@@ -1,0 +1,11 @@
+# Fixture INSEGURO a propósito: el pipeline verifica que las políticas lo rechazan (no está en .github/workflows)
+name: x
+on:
+  pull_request_target:
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@main
+      - uses: foo/bar
+      - run: echo "${{ github.event.pull_request.title }}"
