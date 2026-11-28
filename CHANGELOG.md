@@ -4,6 +4,28 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.3.0] - 2026-11-28
+
+### Agregado
+- Métricas Prometheus en `GET /metrics` (tráfico, errores, latencia, CPU, memoria, event loop y versión desplegada), logs JSON estructurados y cabecera `X-Request-Id` para seguir cada petición (#40).
+- Stack de observabilidad instalado por el pipeline con Helm: Prometheus, Alertmanager, Grafana, Loki, Grafana Alloy y Pushgateway, más postgres-exporter como sidecar de la base de datos (#40).
+- ServiceMonitor, 9 alertas con su decisión técnica, indicadores SLI y dashboard de Grafana versionados junto a la app (#40).
+- Compuerta de SLO después de cada despliegue (errores < 1%, p95 < 500 ms, 100% de réplicas, logs en Loki) con rollback automático (#40).
+- Métricas del pipeline (cobertura, pruebas, tiempo de despliegue, lead time y vulnerabilidades) en Grafana y dashboard histórico en GitHub Pages (#40).
+- Despliegue de production en Azure Kubernetes Service (overlay `nube`), con kind como respaldo si no hay clúster configurado (#40).
+- Políticas de cumplimiento con OPA/conftest (35 reglas, con autoverificación) y auditoría automatizada del repositorio con 12 controles; nuevo check obligatorio (#40).
+- Auditoría de cumplimiento semanal programada sobre `main` (#40).
+
+### Corregido
+- Vulnerabilidad alta de `body-parser` (GHSA-27r3-jxmh-p828) que hacía fallar `npm audit` (#40).
+
+### Seguridad
+- `/metrics` no se expone a través del balanceador Nginx; la prueba e2e lo verifica (#40).
+- `develop` exige la rama actualizada antes del merge, igual que `main` (detectado por la auditoría AUD-12).
+
+### Documentación
+- `docs/MONITOREO.md`, `docs/CUMPLIMIENTO.md`, `docs/NUBE.md` y la sección EP3 del README con las evidencias (#40, #41).
+
 ## [1.2.2] - 2026-10-16
 
 ### Documentación
