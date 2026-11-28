@@ -1,0 +1,16 @@
+# Ajustes extra para el clúster persistente en la nube (AKS / GKE / EKS):
+# las métricas y los dashboards sobreviven a reinicios de pods gracias a discos administrados.
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
+grafana:
+  persistence:
+    enabled: true
+    size: 1Gi

@@ -1,0 +1,33 @@
+# Configuración de monitoreo declarada junto a la app: el Prometheus Operator la detecta
+# y agrega los objetivos de scraping sin tocar la configuración de Prometheus.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: productos-api
+  labels:
+    app.kubernetes.io/name: productos-api
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: productos-api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 5s
+---
+# Métricas de PostgreSQL (conexiones, transacciones, tamaño, disponibilidad) desde el sidecar postgres-exporter
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: productos-db
+  labels:
+    app.kubernetes.io/name: productos-db
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: productos-db
+  endpoints:
+    - port: metrics
+      interval: 30s
+      scrapeTimeout: 10s

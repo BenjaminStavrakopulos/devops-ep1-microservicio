@@ -12,6 +12,21 @@ resources:
   - api-hpa.yaml
   - api-pdb.yaml
   - networkpolicy.yaml
+  # Observabilidad: objetivos de scraping, reglas de alerta y dashboard de Grafana
+  - servicemonitor.yaml
+  - prometheusrule.yaml
+
+# El sidecar de Grafana carga automáticamente los ConfigMaps con la etiqueta grafana_dashboard=1
+configMapGenerator:
+  - name: productos-dashboard
+    files:
+      - dashboards/productos-service.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: productos-service
 
 labels:
   - pairs:

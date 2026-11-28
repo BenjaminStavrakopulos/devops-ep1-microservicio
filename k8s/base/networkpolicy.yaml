@@ -2,6 +2,8 @@
 #  1. Por defecto se bloquea todo el tráfico entrante a los pods del namespace.
 #  2. La API acepta tráfico HTTP en el puerto 3000.
 #  3. PostgreSQL solo acepta conexiones desde los pods de la API.
+#  4. Prometheus (namespace "monitoring") puede leer las métricas del exporter de PostgreSQL.
+#     Las métricas de la API (/metrics) están en el mismo puerto 3000, ya permitido en la regla 2.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -40,4 +42,22 @@ spec:
               app.kubernetes.io/name: productos-api
       ports:
         - port: 5432
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-metricas-db-desde-monitoreo
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: productos-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 9187
           protocol: TCP

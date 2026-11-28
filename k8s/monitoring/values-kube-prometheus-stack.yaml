@@ -1,0 +1,101 @@
+# kube-prometheus-stack: Prometheus Operator + Prometheus + Alertmanager + Grafana
+# + kube-state-metrics (estado de los objetos de Kubernetes) + node-exporter (CPU/memoria/disco de cada nodo).
+# Lo instala scripts/instalar-monitoreo.sh en el namespace "monitoring".
+fullnameOverride: monitoreo
+
+# Componentes del plano de control que kind y los clústeres gestionados (AKS/GKE/EKS) no exponen
+kubeEtcd: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeProxy: { enabled: false }
+defaultRules:
+  create: true
+  rules:
+    etcd: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeControllerManager: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 7d
+    # Descubre los ServiceMonitor / PodMonitor / PrometheusRule de cualquier namespace:
+    # la configuración de monitoreo de la app se versiona y despliega junto con la app
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { memory: 1536Mi }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 20m, memory: 64Mi }
+      limits: { memory: 128Mi }
+  config:
+    route:
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: "null"
+      routes:
+        - receiver: "null"
+          matchers:
+            - alertname = "Watchdog"
+        - receiver: productos
+          matchers:
+            - servicio = "productos-service"
+    receivers:
+      - name: "null"
+      # Receptor del equipo del microservicio. Para recibir notificaciones basta con agregar
+      # un webhook (Slack, Teams, correo); las alertas quedan visibles en Alertmanager y Grafana.
+      - name: productos
+
+grafana:
+  fullnameOverride: grafana
+  # La contraseña de administración vive en un Secret creado por el script (nunca en el repositorio)
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsTimezone: America/Santiago
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      # Los dashboards se versionan junto a la app (ConfigMap en su namespace) y Grafana los carga solo
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      access: proxy
+      url: http://loki-gateway.monitoring.svc.cluster.local
+      jsonData:
+        maxLines: 1000
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+prometheus-node-exporter:
+  # En kind (nodos que son contenedores) el montaje del sistema de archivos raíz del host no es compartido
+  hostRootFsMount:
+    enabled: false
+  resources:
+    requests: { cpu: 10m, memory: 24Mi }
+    limits: { memory: 64Mi }
