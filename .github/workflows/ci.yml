@@ -56,7 +56,8 @@ jobs:
               echo "::error::Mensaje de commit inválido: '$msg'"
               INVALIDOS=$((INVALIDOS + 1))
             fi
-          done < <(git log --format=%s "$BASE_SHA..$HEAD_SHA")
+          # Los commits que ya están en main se publicaron en un release anterior: solo se validan los nuevos
+          done < <(git log --format=%s "$BASE_SHA..$HEAD_SHA" --not origin/main)
           if [[ $INVALIDOS -gt 0 ]]; then
             echo "Hay $INVALIDOS commit(s) que no siguen Conventional Commits. Ver docs/GUIA-BUENAS-PRACTICAS.md"
             exit 1
