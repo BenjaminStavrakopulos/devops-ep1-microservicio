@@ -59,7 +59,7 @@ Recorre los commits del PR (`git log base..head`) y verifica con una expresión 
 ### 2. Lint y tests (matriz Node 22 y 24)
 - `npm ci`: instala exactamente las versiones del `package-lock.json` (build reproducible).
 - `npm run lint`: análisis estático con ESLint.
-- `npm run test:ci`: 93 pruebas **unitarias** (`tests/unit/`) e **integración** (`tests/integration/`) con el test runner nativo de Node, con **umbral de cobertura obligatorio** (90% de líneas, 85% de ramas, 90% de funciones). Genera `coverage/lcov.info` (para SonarCloud) y `coverage/junit.xml`.
+- `npm run test:ci`: 113 pruebas **unitarias** (`tests/unit/`) e **integración** (`tests/integration/`) con el test runner nativo de Node, con **umbral de cobertura obligatorio** (90% de líneas, 85% de ramas, 90% de funciones). Genera `coverage/lcov.info` (para SonarCloud) y `coverage/junit.xml`.
 - Publica en el *Job Summary* el resultado de las pruebas y la tabla de cobertura, y guarda los reportes como artefacto.
 
 **Rol:** es el núcleo de la CI. Garantiza que el código integrado respeta el estilo y no rompe funcionalidad existente, según la política de calidad del proyecto. La matriz verifica la compatibilidad con dos versiones de Node.
