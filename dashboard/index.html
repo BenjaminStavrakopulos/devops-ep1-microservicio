@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>productos-service · Dashboard CI/CD</title>
+<meta name="description" content="Historial de despliegues de productos-service: tiempo de despliegue, cobertura de pruebas, uso de CPU y memoria, errores y vulnerabilidades.">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js"
+        integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
+<style>
+  /* Paleta categórica validada (pasos claro / oscuro) y colores de estado reservados */
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4; --surface-1: #ffffff; --border: rgba(11,11,11,0.10);
+    --text-primary: #191919; --text-secondary: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --good: #0aac23; --good-text: #006c10; --warning: #fbb315; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111111; --surface-1: #191919; --border: rgba(255,255,255,0.10);
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #303030; --axis: #474747;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+      --good-text: #53c556;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header, main, footer { max-width: 1200px; margin: 0 auto; padding: 0 20px; }
+  header { padding-top: 28px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.05rem; margin: 0 0 2px; }
+  .sub { color: var(--text-secondary); margin: 0; }
+  .filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 20px 0 8px; }
+  .filtros span { color: var(--text-secondary); margin-right: 4px; }
+  .filtros button { font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border);
+                    background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+  .filtros button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 12px 0 20px; }
+  .kpi { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .kpi .etiqueta { color: var(--text-secondary); font-size: 0.82rem; }
+  .kpi .valor { font-size: 1.7rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px; }
+  .kpi .nota { font-size: 0.8rem; color: var(--text-secondary); margin-top: 2px; }
+  .estado { display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem; font-weight: 600; }
+  .estado::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .estado.ok { color: var(--good-text); } .estado.mal { color: var(--critical); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 16px 10px; }
+  .panel p { color: var(--text-secondary); font-size: 0.85rem; margin: 0 0 10px; }
+  .lienzo { position: relative; height: 240px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 600; }
+  .tabla { overflow-x: auto; margin-top: 16px; }
+  a { color: var(--series-1); }
+  .vacio { padding: 40px; text-align: center; color: var(--text-secondary); }
+  footer { color: var(--text-secondary); font-size: 0.82rem; padding: 24px 20px 40px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>productos-service · Dashboard CI/CD</h1>
+  <p class="sub">Cada punto es un despliegue real del pipeline: cobertura con la que se construyó, cuánto tardó en desplegarse
+    y cómo se comportó el servicio bajo tráfico (medido por Prometheus) en la compuerta de SLO.</p>
+  <div class="filtros" role="group" aria-label="Entorno">
+    <span>Entorno</span>
+    <button type="button" data-entorno="todos" aria-pressed="true">Todos</button>
+    <button type="button" data-entorno="staging" aria-pressed="false">Staging</button>
+    <button type="button" data-entorno="production" aria-pressed="false">Production</button>
+  </div>
+</header>
+<main>
+  <section class="kpis" id="kpis" aria-label="Indicadores del último despliegue"></section>
+  <section class="grid" id="graficos">
+    <div class="panel"><h2>Tiempo de despliegue</h2><p>Segundos desde aplicar los manifiestos hasta pasar humo y SLO.</p><div class="lienzo"><canvas id="g-despliegue"></canvas></div></div>
+    <div class="panel"><h2>Lead time del cambio</h2><p>Minutos desde el commit hasta quedar desplegado (DORA).</p><div class="lienzo"><canvas id="g-lead"></canvas></div></div>
+    <div class="panel"><h2>Cobertura de pruebas</h2><p>Porcentaje; el pipeline bloquea bajo 90 / 85 / 90.</p><div class="lienzo"><canvas id="g-cobertura"></canvas></div></div>
+    <div class="panel"><h2>Errores registrados</h2><p>Tasa de respuestas 5xx durante la compuerta de SLO (objetivo &lt; 1%).</p><div class="lienzo"><canvas id="g-errores"></canvas></div></div>
+    <div class="panel"><h2>Uso de CPU</h2><p>Núcleos que usó la API bajo el tráfico de la compuerta.</p><div class="lienzo"><canvas id="g-cpu"></canvas></div></div>
+    <div class="panel"><h2>Uso de memoria</h2><p>MiB (working set) de todas las réplicas de la API.</p><div class="lienzo"><canvas id="g-memoria"></canvas></div></div>
+    <div class="panel"><h2>Latencia p95</h2><p>Milisegundos; objetivo &lt; 500 ms.</p><div class="lienzo"><canvas id="g-latencia"></canvas></div></div>
+    <div class="panel"><h2>Vulnerabilidades de la imagen</h2><p>Hallazgos de Trivy por severidad.</p><div class="lienzo"><canvas id="g-vulns"></canvas></div></div>
+  </section>
+  <section class="panel tabla" aria-label="Tabla de despliegues">
+    <h2>Despliegues</h2>
+    <table id="tabla">
+      <thead><tr><th>Fecha</th><th>Entorno</th><th>Versión</th><th>Commit</th><th>SLO</th><th>Despliegue</th><th>Cobertura</th><th>Errores 5xx</th><th>p95</th><th>CPU</th><th>Memoria</th><th>Ejecución</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+</main>
+<footer>
+  Generado por el job <em>dashboard-metricas</em> del pipeline. Métricas en tiempo real (por minuto) en Grafana:
+  ver <a href="https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md">docs/MONITOREO.md</a>.
+  · <a href="historial.json">historial.json</a>
+</footer>
+<script>
+(() => {
+  const REPO = 'https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio';
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const fmt = (v, d = 0) => (v === null || v === undefined || Number.isNaN(v)) ? '—' : Number(v).toLocaleString('es-CL', { maximumFractionDigits: d, minimumFractionDigits: d });
+  const fechaCorta = (iso) => new Date(iso).toLocaleString('es-CL', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const graficos = {};
+  let historial = [];
+  let entorno = 'todos';
+
+  // Cada entorno conserva su color sin importar el filtro (el color sigue a la entidad)
+  const COLOR_ENTORNO = { staging: '--series-1', production: '--series-2' };
+
+  function opciones(unidad) {
+    return {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'bottom', labels: { color: css('--text-secondary'), usePointStyle: true, boxWidth: 8 } },
+        tooltip: { callbacks: {
+          title: (items) => items.length ? fechaCorta(items[0].raw.x) : '',
+          label: (c) => `${c.dataset.label}: ${fmt(c.raw.y, unidad.decimales)} ${unidad.sufijo}`,
+          afterBody: (items) => items.length && items[0].raw.r ? `commit ${items[0].raw.r.commit.slice(0, 7)} · v${items[0].raw.r.version}` : '',
+        } },
+      },
+      scales: {
+        x: { type: 'category', ticks: { color: css('--text-secondary'), maxRotation: 0, autoSkip: true, maxTicksLimit: 6,
+              callback(v) { return fechaCorta(this.getLabelForValue(v)); } },
+             grid: { display: false }, border: { color: css('--axis') } },
+        y: { beginAtZero: unidad.desdeCero !== false, ticks: { color: css('--text-secondary') },
+             grid: { color: css('--grid') }, border: { display: false } },
+      },
+    };
+  }
+
+  function serie(etiqueta, color, puntos) {
+    return { label: etiqueta, data: puntos, borderColor: color, backgroundColor: color, borderWidth: 2,
+             pointRadius: 4, pointHoverRadius: 6, pointBorderColor: css('--surface-1'), pointBorderWidth: 2, tension: 0, spanGaps: true };
+  }
+
+  function dibujar(id, datasets, unidad, tipo = 'line') {
+    graficos[id]?.destroy();
+    const etiquetas = [...new Set(datasets.flatMap((d) => d.data.map((p) => p.x)))].sort();
+    graficos[id] = new Chart(document.getElementById(id), { type: tipo, data: { labels: etiquetas, datasets }, options: opciones(unidad) });
+  }
+
+  // Una serie por entorno visible
+  function porEntorno(id, valor, unidad) {
+    const entornos = entorno === 'todos' ? ['staging', 'production'] : [entorno];
+    const ds = entornos.map((e) => serie(e, css(COLOR_ENTORNO[e]),
+      historial.filter((r) => r.entorno === e && valor(r) !== null && valor(r) !== undefined).map((r) => ({ x: r.fecha, y: valor(r), r }))))
+      .filter((d) => d.data.length);
+    dibujar(id, ds, unidad);
+  }
+
+  function visibles() { return historial.filter((r) => entorno === 'todos' || r.entorno === entorno); }
+
+  function kpis() {
+    const vis = visibles();
+    const ultimo = vis.at(-1);
+    const cont = document.getElementById('kpis');
+    if (!ultimo) { cont.innerHTML = '<div class="vacio">Todavía no hay despliegues registrados para este entorno.</div>'; return; }
+    const rechazados = vis.filter((r) => r.slo_cumplido === false).length;
+    const vulns = (ultimo.vulnerabilidades?.HIGH ?? 0) + (ultimo.vulnerabilidades?.CRITICAL ?? 0);
+    const tarjetas = [
+      ['Último despliegue', ultimo.slo_cumplido ? '<span class="estado ok">SLO cumplido</span>' : '<span class="estado mal">Rechazado por SLO</span>', `${ultimo.entorno} · v${ultimo.version} · ${fechaCorta(ultimo.fecha)}`],
+      ['Tiempo de despliegue', `${fmt(ultimo.despliegue_segundos)} s`, 'aplicar → rollout → humo → SLO'],
+      ['Lead time', `${fmt(ultimo.lead_time_segundos / 60, 1)} min`, 'commit → desplegado'],
+      ['Cobertura de líneas', `${fmt(ultimo.cobertura?.lineas, 1)}%`, `${fmt(ultimo.pruebas?.aprobadas)} pruebas aprobadas`],
+      ['Errores 5xx', `${fmt((ultimo.tasa_errores ?? 0) * 100, 2)}%`, `${fmt(ultimo.errores_registrados)} errores registrados`],
+      ['CPU / memoria', `${fmt(ultimo.cpu_nucleos, 3)} núcleos`, `${fmt(ultimo.memoria_bytes / 1048576, 0)} MiB en total`],
+      ['Vulnerabilidades HIGH+CRITICAL', fmt(vulns), vulns ? '<span class="estado mal">revisar</span>' : '<span class="estado ok">sin hallazgos</span>'],
+      ['Tasa de fallos de cambio', `${fmt((rechazados / vis.length) * 100, 0)}%`, `${rechazados} de ${vis.length} despliegues rechazados`],
+    ];
+    cont.innerHTML = tarjetas.map(([e, v, n]) => `<div class="kpi"><div class="etiqueta">${e}</div><div class="valor">${v}</div><div class="nota">${n}</div></div>`).join('');
+  }
+
+  function tabla() {
+    const filas = visibles().slice().reverse().slice(0, 50).map((r) => `<tr>
+      <td>${fechaCorta(r.fecha)}</td><td>${r.entorno}</td><td>${r.version ?? '—'}</td>
+      <td><a href="${REPO}/commit/${r.commit}">${(r.commit ?? '').slice(0, 7)}</a></td>
+      <td>${r.slo_cumplido ? '<span class="estado ok">cumple</span>' : `<span class="estado mal" title="${(r.slo_fallos ?? []).join('; ')}">no cumple</span>`}</td>
+      <td>${fmt(r.despliegue_segundos)} s</td><td>${fmt(r.cobertura?.lineas, 1)}%</td>
+      <td>${fmt((r.tasa_errores ?? 0) * 100, 2)}%</td><td>${fmt((r.latencia_p95_s ?? 0) * 1000, 0)} ms</td>
+      <td>${fmt(r.cpu_nucleos, 3)}</td><td>${fmt(r.memoria_bytes / 1048576, 0)} MiB</td>
+      <td><a href="${REPO}/actions/runs/${r.run}">#${r.run}</a></td></tr>`);
+    document.querySelector('#tabla tbody').innerHTML = filas.join('') || '<tr><td colspan="12">Sin despliegues</td></tr>';
+  }
+
+  function renderizar() {
+    kpis();
+    tabla();
+    porEntorno('g-despliegue', (r) => r.despliegue_segundos, { sufijo: 's', decimales: 0 });
+    porEntorno('g-lead', (r) => r.lead_time_segundos != null ? r.lead_time_segundos / 60 : null, { sufijo: 'min', decimales: 1 });
+    porEntorno('g-errores', (r) => r.tasa_errores != null ? r.tasa_errores * 100 : null, { sufijo: '%', decimales: 2 });
+    porEntorno('g-cpu', (r) => r.cpu_nucleos, { sufijo: 'núcleos', decimales: 3 });
+    porEntorno('g-memoria', (r) => r.memoria_bytes != null ? r.memoria_bytes / 1048576 : null, { sufijo: 'MiB', decimales: 0 });
+    porEntorno('g-latencia', (r) => r.latencia_p95_s != null ? r.latencia_p95_s * 1000 : null, { sufijo: 'ms', decimales: 0 });
+
+    const vis = visibles().filter((r) => r.cobertura);
+    dibujar('g-cobertura', [
+      serie('líneas', css('--series-1'), vis.map((r) => ({ x: r.fecha, y: r.cobertura.lineas, r }))),
+      serie('ramas', css('--series-2'), vis.map((r) => ({ x: r.fecha, y: r.cobertura.ramas, r }))),
+      serie('funciones', css('--series-3'), vis.map((r) => ({ x: r.fecha, y: r.cobertura.funciones, r }))),
+    ], { sufijo: '%', decimales: 1, desdeCero: false });
+
+    const conVulns = visibles().filter((r) => r.vulnerabilidades);
+    const barras = (sev, color) => ({ label: sev, data: conVulns.map((r) => ({ x: r.fecha, y: r.vulnerabilidades[sev] ?? 0, r })),
+      backgroundColor: color, borderColor: css('--surface-1'), borderWidth: 2, borderRadius: 4, stack: 'v' });
+    dibujar('g-vulns', [barras('CRITICAL', css('--critical')), barras('HIGH', css('--series-2')), barras('MEDIUM', css('--series-4'))],
+      { sufijo: '', decimales: 0 }, 'bar');
+    graficos['g-vulns'].options.scales.x.stacked = true;
+    graficos['g-vulns'].options.scales.y.stacked = true;
+    graficos['g-vulns'].update();
+  }
+
+  document.querySelectorAll('[data-entorno]').forEach((b) => b.addEventListener('click', () => {
+    entorno = b.dataset.entorno;
+    document.querySelectorAll('[data-entorno]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+    renderizar();
+  }));
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderizar);
+
+  fetch('historial.json', { cache: 'no-store' })
+    .then((r) => r.ok ? r.json() : [])
+    .catch(() => [])
+    .then((datos) => { historial = datos.filter((r) => r.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha)); renderizar(); });
+})();
+</script>
+</body>
+</html>

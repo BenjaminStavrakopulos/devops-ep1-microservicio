@@ -1,0 +1,75 @@
+# Auditoría de cumplimiento programada sobre main, aunque no haya cambios en el código:
+# detecta vulnerabilidades publicadas después del último despliegue y cambios en la protección de ramas.
+# Si algo falla, abre (o actualiza) un issue con la etiqueta "cumplimiento".
+name: Auditoría semanal de cumplimiento
+
+on:
+  schedule:
+    - cron: "0 11 * * 1"   # lunes 08:00 hora de Chile (UTC-3)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auditoria:
+    name: Auditoría de cumplimiento
+    runs-on: ubuntu-latest
+    env:
+      CONFTEST_VERSION: "0.71.1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Vulnerabilidades conocidas en dependencias (umbral high)
+        run: npm audit --audit-level=high
+      - name: Instalar kustomize y conftest
+        run: |
+          bash scripts/instalar-herramientas-k8s.sh
+          curl -fsSL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin conftest
+      - name: Políticas OPA
+        run: |
+          mkdir -p render
+          for entorno in staging production nube; do kustomize build "k8s/overlays/$entorno" > "render/$entorno.yaml"; done
+          conftest test --combine -p policies/kubernetes --namespace kubernetes --output github render/*.yaml
+          conftest test -p policies/dockerfile --namespace dockerfile --output github Dockerfile
+          conftest test -p policies/workflows --namespace workflows --output github .github/workflows/*.yml
+      - name: Auditoría del repositorio (incluye branch protection con AUDIT_TOKEN)
+        env:
+          AUDIT_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+        run: bash scripts/auditoria-cumplimiento.sh auditoria-cumplimiento.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: auditoria-semanal
+          path: auditoria-cumplimiento.json
+          retention-days: 90
+
+  alerta:
+    name: Alerta de cumplimiento
+    needs: auditoria
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Crear o actualizar issue de cumplimiento
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create cumplimiento --color B60205 --description "Fallo de la auditoría de cumplimiento" 2> /dev/null || true
+          TITULO="Fallo de la auditoría semanal de cumplimiento"
+          CUERPO="La auditoría programada sobre \`main\` falló: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          EXISTENTE=$(gh issue list --label cumplimiento --state open --search "in:title \"$TITULO\"" --json number --jq '.[0].number')
+          if [[ -n "$EXISTENTE" ]]; then
+            gh issue comment "$EXISTENTE" --body "$CUERPO"
+          else
+            gh issue create --title "$TITULO" --label cumplimiento --body "$CUERPO"
+          fi

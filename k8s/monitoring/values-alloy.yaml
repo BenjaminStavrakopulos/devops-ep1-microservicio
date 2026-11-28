@@ -1,0 +1,74 @@
+# Grafana Alloy: agente que lee los logs de los pods a través de la API de Kubernetes y los envía a Loki.
+# A las líneas JSON de productos-service les extrae el nivel como etiqueta y el requestId como metadato,
+# de modo que en Grafana se puede filtrar por {level="error"} o seguir una petición puntual.
+controller:
+  type: deployment
+  replicas: 1
+
+alloy:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+  configMap:
+    create: true
+    content: |
+      discovery.kubernetes "pods" {
+        role = "pod"
+      }
+
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_environment"]
+          target_label  = "entorno"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.process.productos.receiver]
+      }
+
+      loki.process "productos" {
+        stage.match {
+          selector = "{app=\"productos-api\"}"
+
+          stage.json {
+            expressions = {
+              level      = "level",
+              request_id = "requestId",
+              status     = "status",
+            }
+          }
+          stage.labels {
+            values = { level = "" }
+          }
+          stage.structured_metadata {
+            values = { request_id = "", status = "" }
+          }
+        }
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push"
+        }
+      }

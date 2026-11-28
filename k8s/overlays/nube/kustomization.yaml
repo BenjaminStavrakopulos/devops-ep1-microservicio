@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Production en un clúster Kubernetes administrado en la nube (AKS, GKE o EKS).
+# Es el mismo overlay de production; solo cambia cómo se expone la API: un balanceador de carga
+# del proveedor (IP pública) en lugar de un Service interno.
+resources:
+  - ../production
+
+patches:
+  - target: { kind: Service, name: productos-api }
+    patch: |
+      - op: replace
+        path: /spec/type
+        value: LoadBalancer

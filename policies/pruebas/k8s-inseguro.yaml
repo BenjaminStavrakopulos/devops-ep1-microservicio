@@ -1,0 +1,32 @@
+# Fixture INSEGURO a propósito: el pipeline verifica que las políticas lo rechazan (no se despliega nunca)
+apiVersion: v1
+kind: Namespace
+metadata: { name: x }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: inseguro, labels: { app.kubernetes.io/name: inseguro } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: x } }
+  template:
+    metadata: { labels: { app: x } }
+    spec:
+      hostNetwork: true
+      containers:
+        - name: c
+          image: nginx:latest
+          securityContext: { privileged: true }
+      volumes:
+        - name: h
+          hostPath: { path: /etc }
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: credenciales }
+stringData: { clave: no-es-real }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: s }
+spec: { type: NodePort, ports: [{ port: 80 }] }

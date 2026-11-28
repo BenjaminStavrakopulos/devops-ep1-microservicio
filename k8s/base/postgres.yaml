@@ -15,6 +15,9 @@ spec:
     - name: postgres
       port: 5432
       targetPort: postgres
+    - name: metrics
+      port: 9187
+      targetPort: metrics
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -88,6 +91,37 @@ spec:
               mountPath: /var/run/postgresql
             - name: tmp
               mountPath: /tmp
+        # Sidecar que traduce las estadísticas de PostgreSQL a métricas Prometheus (pg_up, conexiones, transacciones)
+        - name: postgres-exporter
+          image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 9187
+          env:
+            - name: DATA_SOURCE_URI
+              value: "localhost:5432/productos?sslmode=disable"
+            - name: DATA_SOURCE_USER
+              valueFrom:
+                secretKeyRef: { name: productos-db, key: POSTGRES_USER }
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef: { name: productos-db, key: POSTGRES_PASSWORD }
+          readinessProbe:
+            httpGet: { path: /, port: metrics }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: metrics }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
       volumes:
         - name: run
           emptyDir: {}

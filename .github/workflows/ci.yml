@@ -1,8 +1,11 @@
 # Pipeline CI/CD de productos-service
 #
-#   PR -> develop / main : commits + secretos + dependencias -> lint + tests + SonarCloud -> imagen + Trivy -> e2e Compose
-#   push -> develop      : controles -> imagen + Trivy -> deploy a staging en Kubernetes (kind)
-#   push -> main         : controles -> imagen + Trivy -> publicar en GHCR -> deploy a production en Kubernetes (kind)
+#   PR -> develop / main : commits + secretos + dependencias + políticas OPA/auditoría -> lint + tests + SonarCloud
+#                          -> imagen + Trivy -> e2e Compose
+#   push -> develop      : controles -> imagen + Trivy -> staging en Kubernetes (kind) con Prometheus, Grafana y Loki
+#                          -> compuerta de SLO (rollback si no se cumple) -> dashboard de métricas en GitHub Pages
+#   push -> main         : controles -> imagen + Trivy -> GHCR -> production en Kubernetes en la nube (AKS si está
+#                          configurado el secreto KUBE_CONFIG_NUBE; si no, kind) -> compuerta de SLO -> dashboard
 #   Si falla un control de seguridad en develop/main se abre un issue "seguridad" (alerta).
 name: CI/CD
 
@@ -53,7 +56,8 @@ jobs:
               echo "::error::Mensaje de commit inválido: '$msg'"
               INVALIDOS=$((INVALIDOS + 1))
             fi
-          done < <(git log --format=%s "$BASE_SHA..$HEAD_SHA")
+          # Los commits que ya están en main se publicaron en un release anterior: solo se validan los nuevos
+          done < <(git log --format=%s "$BASE_SHA..$HEAD_SHA" --not origin/main)
           if [[ $INVALIDOS -gt 0 ]]; then
             echo "Hay $INVALIDOS commit(s) que no siguen Conventional Commits. Ver docs/GUIA-BUENAS-PRACTICAS.md"
             exit 1
@@ -93,6 +97,10 @@ jobs:
             sed -n '/start of coverage report/,/end of coverage report/p' test-output.txt | sed 's/^ℹ //' || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # Cobertura y cantidad de pruebas en JSON: alimentan el Pushgateway y el dashboard de métricas
+      - name: Resumen de pruebas en JSON
+        if: matrix.node == 22
+        run: bash scripts/resumen-pruebas.sh test-output.txt coverage/resumen.json
       - name: Guardar reportes de cobertura y JUnit
         if: always() && matrix.node == 22
         uses: actions/upload-artifact@v4
@@ -179,25 +187,113 @@ jobs:
       - name: Renderizar overlays de Kubernetes
         run: |
           mkdir -p render
-          for entorno in staging production; do
+          for entorno in staging production nube; do
             kustomize build "k8s/overlays/$entorno" > "render/$entorno.yaml"
           done
           cp Dockerfile render/
+      # Los recursos de monitoreo (ServiceMonitor, PrometheusRule) se validan con los esquemas de sus CRDs
       - name: Validar contra el esquema de la API de Kubernetes
-        run: kubeconform -strict -summary render/staging.yaml render/production.yaml
+        run: |
+          kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            render/staging.yaml render/production.yaml render/nube.yaml
+      - name: Validar los values de Helm del stack de monitoreo
+        run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo add grafana https://grafana.github.io/helm-charts
+          helm repo add grafana-community https://grafana-community.github.io/helm-charts
+          helm repo update
+          eval "$(sed -nE 's/^([A-Z_]+_VERSION)="(.+)"/\1=\2/p' scripts/instalar-monitoreo.sh)"
+          helm template monitoreo prometheus-community/kube-prometheus-stack --version "$KUBE_PROMETHEUS_STACK_VERSION" -n monitoring \
+            -f k8s/monitoring/values-kube-prometheus-stack.yaml -f k8s/monitoring/values-nube.yaml > /dev/null
+          helm template loki grafana-community/loki --version "$LOKI_VERSION" -n monitoring -f k8s/monitoring/values-loki.yaml > /dev/null
+          helm template alloy grafana/alloy --version "$ALLOY_VERSION" -n monitoring -f k8s/monitoring/values-alloy.yaml > /dev/null
+          helm template pushgateway prometheus-community/prometheus-pushgateway --version "$PUSHGATEWAY_VERSION" -n monitoring \
+            -f k8s/monitoring/values-pushgateway.yaml > /dev/null
+          jq -e '.panels | length > 20' k8s/base/dashboards/productos-service.json > /dev/null
+          echo "Los 4 charts del stack de observabilidad y el dashboard son válidos"
       # Bloqueo: configuraciones inseguras HIGH/CRITICAL en manifiestos o Dockerfile (privilegios, root, etc.)
       - name: Analizar configuración de seguridad (Trivy config)
         run: |
           docker run --rm -v "$PWD/render:/iac" aquasec/trivy:0.74.0 \
             config --severity HIGH,CRITICAL --exit-code 1 /iac
 
+  politicas-cumplimiento:
+    name: Políticas de cumplimiento (OPA + auditoría)
+    runs-on: ubuntu-latest
+    env:
+      CONFTEST_VERSION: "0.71.1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Instalar kustomize y conftest (OPA)
+        run: |
+          bash scripts/instalar-herramientas-k8s.sh
+          curl -fsSL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin conftest
+          conftest --version
+      - name: Renderizar manifiestos de todos los entornos
+        run: |
+          mkdir -p render
+          for entorno in staging production nube; do kustomize build "k8s/overlays/$entorno" > "render/$entorno.yaml"; done
+      # Autoverificación: las políticas DEBEN rechazar los ejemplos inseguros; si alguien las debilita, este paso falla
+      - name: Verificar que las políticas detectan violaciones
+        run: |
+          set +e
+          conftest test --combine -p policies/kubernetes --namespace kubernetes policies/pruebas/k8s-inseguro.yaml > /dev/null; K=$?
+          conftest test --parser dockerfile -p policies/dockerfile --namespace dockerfile policies/pruebas/Dockerfile.inseguro > /dev/null; D=$?
+          conftest test -p policies/workflows --namespace workflows policies/pruebas/workflow-inseguro.yml > /dev/null; W=$?
+          set -e
+          if [[ $K -eq 0 || $D -eq 0 || $W -eq 0 ]]; then
+            echo "::error::Alguna política dejó pasar un ejemplo inseguro (k8s=$K dockerfile=$D workflows=$W)"
+            exit 1
+          fi
+          echo "Las tres familias de políticas rechazan los ejemplos inseguros"
+      # Bloqueo: cualquier "deny" detiene el pipeline antes de construir la imagen
+      - name: Políticas de Kubernetes (seguridad, operación y observabilidad obligatoria)
+        run: conftest test --combine -p policies/kubernetes --namespace kubernetes --output github render/*.yaml
+      - name: Políticas del Dockerfile (CIS Docker Benchmark)
+        run: conftest test -p policies/dockerfile --namespace dockerfile --output github Dockerfile
+      - name: Políticas de los workflows de GitHub Actions
+        run: conftest test -p policies/workflows --namespace workflows --output github .github/workflows/*.yml
+      - name: Auditoría de cumplimiento del repositorio
+        env:
+          AUDIT_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+        run: bash scripts/auditoria-cumplimiento.sh auditoria-cumplimiento.json
+      - name: Reporte de políticas
+        if: always()
+        run: |
+          {
+            echo "## Políticas OPA (conftest)"
+            echo '```'
+            conftest test --combine -p policies/kubernetes --namespace kubernetes --no-color render/*.yaml 2>&1 | tail -1 || true
+            conftest test -p policies/dockerfile --namespace dockerfile --no-color Dockerfile 2>&1 | tail -1 || true
+            conftest test -p policies/workflows --namespace workflows --no-color .github/workflows/*.yml 2>&1 | tail -1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reporte-cumplimiento
+          path: auditoria-cumplimiento.json
+          retention-days: 30
+
   build-imagen:
     name: Build de imagen Docker y smoke test
-    needs: [lint-y-tests, analisis-sonarcloud, escaneo-secretos, auditoria-dependencias]
+    needs: [lint-y-tests, analisis-sonarcloud, escaneo-secretos, auditoria-dependencias, politicas-cumplimiento]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write   # subir resultados de Trivy a la pestaña Security
+    outputs:
+      vuln_critical: ${{ steps.vulnerabilidades.outputs.critical }}
+      vuln_high: ${{ steps.vulnerabilidades.outputs.high }}
+      vuln_medium: ${{ steps.vulnerabilidades.outputs.medium }}
     env:
       TRIVY: aquasec/trivy:0.74.0
     steps:
@@ -231,6 +327,17 @@ jobs:
         with:
           sarif_file: trivy.sarif
           category: trivy-imagen
+      # Conteo por severidad para el dashboard (incluye las que aún no tienen parche)
+      - name: Contar vulnerabilidades por severidad
+        id: vulnerabilidades
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/" -v "$PWD:/out" $TRIVY \
+            image --quiet --format json --output /out/trivy.json $IMAGE_NAME:${{ github.sha }}
+          for sev in CRITICAL HIGH MEDIUM; do
+            N=$(jq --arg s "$sev" '[.Results[]?.Vulnerabilities[]? | select(.Severity == $s)] | length' trivy.json)
+            echo "${sev,,}=$N" >> "$GITHUB_OUTPUT"
+            echo "$sev: $N"
+          done
       # Bloqueo: si la imagen tiene vulnerabilidades HIGH/CRITICAL con parche disponible, no se despliega
       - name: Bloquear si hay vulnerabilidades altas o críticas
         run: |
@@ -295,7 +402,7 @@ jobs:
   deploy-staging:
     name: Deploy a staging (Kubernetes)
     if: (github.event_name == 'push' && github.ref == 'refs/heads/develop') || inputs.desplegar_staging
-    needs: [build-imagen, validar-manifiestos]
+    needs: [build-imagen, validar-manifiestos, lint-y-tests]
     runs-on: ubuntu-latest
     environment:
       name: staging
@@ -325,12 +432,44 @@ jobs:
           kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
       - name: Cargar la imagen en los nodos del clúster
         run: kind load docker-image "$IMAGE" --name productos
+      - name: Instalar observabilidad (Prometheus, Alertmanager, Grafana, Loki, Alloy, Pushgateway)
+        run: bash scripts/instalar-monitoreo.sh
+      - name: Descargar resumen de pruebas y cobertura
+        uses: actions/download-artifact@v4
+        with:
+          name: reportes-pruebas
+          path: reportes
       - name: Desplegar (rollout + smoke test, rollback automático si falla)
         env:
           CHANGE_CAUSE: "v${{ github.run_number }} commit ${{ github.sha }}"
-        run: bash scripts/desplegar-k8s.sh
+        run: |
+          echo "DESPLIEGUE_INICIO=$(date +%s)" >> "$GITHUB_ENV"
+          bash scripts/desplegar-k8s.sh
+      # Bloqueo de calidad en ejecución: si el despliegue no cumple los SLO medidos por Prometheus, se revierte
+      - name: Compuerta de SLO con Prometheus y Loki (rollback si no se cumple)
+        run: bash scripts/verificar-slo.sh
+      - name: Publicar métricas del pipeline (cobertura, tiempo de despliegue, vulnerabilidades)
+        env:
+          RESUMEN_PRUEBAS: reportes/resumen.json
+          VULN_CRITICAL: ${{ needs.build-imagen.outputs.vuln_critical }}
+          VULN_HIGH: ${{ needs.build-imagen.outputs.vuln_high }}
+          VULN_MEDIUM: ${{ needs.build-imagen.outputs.vuln_medium }}
+        run: VERSION="$(jq -r .version package.json)" bash scripts/publicar-metricas-cicd.sh
       - name: Pruebas de orquestación (balanceo, rolling update sin caída, HPA)
         run: bash scripts/pruebas-k8s.sh
+      - name: Evidencia del monitoreo (targets, alertas, dashboard y logs)
+        if: always()
+        run: bash scripts/evidencia-monitoreo.sh
+      - name: Guardar métricas y evidencia del monitoreo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metricas-staging
+          path: |
+            metricas-staging.json
+            evidencia-monitoreo/
+          if-no-files-found: ignore
+          retention-days: 90
       - name: Resumen del despliegue
         if: always()
         run: |
@@ -357,6 +496,7 @@ jobs:
           kubectl -n productos-staging get events --sort-by=.lastTimestamp | tail -40
           kubectl -n productos-staging describe pods | tail -80
           kubectl -n productos-staging logs -l app.kubernetes.io/part-of=productos --tail 50 --prefix
+          kubectl -n monitoring get pods -o wide || true
 
   publicar-imagen:
     name: Publicar imagen en GHCR (production)
@@ -402,12 +542,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-production:
-    name: Deploy a production (Kubernetes)
-    needs: publicar-imagen
+    name: Deploy a production (Kubernetes en la nube)
+    needs: [publicar-imagen, build-imagen, lint-y-tests]
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      url: ${{ steps.exponer.outputs.url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
     permissions:
       contents: read
       packages: read
@@ -417,26 +557,101 @@ jobs:
       OVERLAY: production
     steps:
       - uses: actions/checkout@v5
+      # Con el secreto KUBE_CONFIG_NUBE (lo crea scripts/nube/crear-aks.sh) se despliega en el clúster
+      # administrado de la nube; sin él, en un clúster efímero kind para que el pipeline siga siendo verificable.
+      - name: Seleccionar el clúster de destino
+        id: destino
+        env:
+          KUBE_CONFIG_NUBE: ${{ secrets.KUBE_CONFIG_NUBE }}
+          PROVEEDOR: ${{ vars.NUBE_PROVEEDOR || 'Kubernetes administrado' }}
+        run: |
+          if [[ -n "$KUBE_CONFIG_NUBE" ]]; then
+            mkdir -p ~/.kube
+            echo "$KUBE_CONFIG_NUBE" | base64 -d > ~/.kube/config
+            chmod 600 ~/.kube/config
+            {
+              echo "KUSTOMIZE_OVERLAY=nube"
+              echo "PERFIL_MONITOREO=nube"
+            } >> "$GITHUB_ENV"
+            echo "nube=true" >> "$GITHUB_OUTPUT"
+            kubectl get nodes -o wide
+            echo "### Destino: ${PROVEEDOR} (clúster persistente en la nube)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "nube=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No está configurado KUBE_CONFIG_NUBE: production se despliega en un clúster efímero (kind). Ver docs/NUBE.md"
+            echo "### Destino: clúster efímero kind (configurar KUBE_CONFIG_NUBE para usar la nube)" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Crear clúster Kubernetes (kind, 3 nodos)
+        if: steps.destino.outputs.nube != 'true'
         uses: helm/kind-action@v1.15.0
         with:
           cluster_name: productos
           config: k8s/kind-config.yaml
-      - name: Instalar kustomize y metrics-server
+      - name: Instalar kustomize
+        run: bash scripts/instalar-herramientas-k8s.sh
+      # AKS / GKE / EKS ya incluyen metrics-server
+      - name: Instalar metrics-server (solo kind)
+        if: steps.destino.outputs.nube != 'true'
         run: |
-          bash scripts/instalar-herramientas-k8s.sh
           kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.1/components.yaml
           kubectl -n kube-system patch deployment metrics-server --type=json \
             -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
           kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+      - name: Instalar o actualizar observabilidad (Prometheus, Alertmanager, Grafana, Loki, Alloy, Pushgateway)
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: bash scripts/instalar-monitoreo.sh
+      - name: Descargar resumen de pruebas y cobertura
+        uses: actions/download-artifact@v4
+        with:
+          name: reportes-pruebas
+          path: reportes
       - name: Desplegar desde GHCR (rollout + smoke test, rollback automático si falla)
         env:
           GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # En la nube conviene un token de solo lectura que no expire con el job (secreto GHCR_PULL_TOKEN)
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN || secrets.GITHUB_TOKEN }}
           CHANGE_CAUSE: "v${{ github.run_number }} commit ${{ github.sha }}"
-        run: bash scripts/desplegar-k8s.sh
+        run: |
+          echo "DESPLIEGUE_INICIO=$(date +%s)" >> "$GITHUB_ENV"
+          bash scripts/desplegar-k8s.sh
+      - name: Compuerta de SLO con Prometheus y Loki (rollback si no se cumple)
+        run: bash scripts/verificar-slo.sh
+      - name: Publicar métricas del pipeline (cobertura, tiempo de despliegue, vulnerabilidades)
+        env:
+          RESUMEN_PRUEBAS: reportes/resumen.json
+          VULN_CRITICAL: ${{ needs.build-imagen.outputs.vuln_critical }}
+          VULN_HIGH: ${{ needs.build-imagen.outputs.vuln_high }}
+          VULN_MEDIUM: ${{ needs.build-imagen.outputs.vuln_medium }}
+        run: VERSION="$(jq -r .version package.json)" bash scripts/publicar-metricas-cicd.sh
+      - name: IP pública del servicio (nube)
+        id: exponer
+        if: steps.destino.outputs.nube == 'true'
+        run: |
+          for _ in $(seq 1 36); do
+            IP="$(kubectl -n productos-production get svc productos-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}')"
+            [[ -n "$IP" ]] && break
+            sleep 5
+          done
+          if [[ -n "$IP" ]]; then
+            echo "url=http://${IP}/health" >> "$GITHUB_OUTPUT"
+            echo "Servicio publicado en **http://${IP}** ([/health](http://${IP}/health), [/api/productos](http://${IP}/api/productos))" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Pruebas de orquestación (balanceo, rolling update sin caída, HPA)
         run: bash scripts/pruebas-k8s.sh
+      - name: Evidencia del monitoreo (targets, alertas, dashboard y logs)
+        if: always()
+        run: bash scripts/evidencia-monitoreo.sh
+      - name: Guardar métricas y evidencia del monitoreo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metricas-production
+          path: |
+            metricas-production.json
+            evidencia-monitoreo/
+          if-no-files-found: ignore
+          retention-days: 90
       - name: Resumen del despliegue
         if: always()
         run: |
@@ -444,6 +659,8 @@ jobs:
             echo "## Estado del clúster (production)"
             echo "Imagen desplegada: \`$IMAGE\`"
             echo '```'
+            kubectl get nodes -o wide
+            echo
             kubectl -n productos-production get deploy,sts,pods,svc,hpa,pdb,networkpolicy -o wide
             echo
             kubectl -n productos-production rollout history deployment/productos-api
@@ -462,13 +679,46 @@ jobs:
           kubectl -n productos-production get events --sort-by=.lastTimestamp | tail -40
           kubectl -n productos-production describe pods | tail -80
           kubectl -n productos-production logs -l app.kubernetes.io/part-of=productos --tail 50 --prefix
+          kubectl -n monitoring get pods -o wide || true
+
+  dashboard-metricas:
+    name: Dashboard de métricas CI/CD (GitHub Pages)
+    # También se publica cuando la compuerta de SLO falla: el historial registra los despliegues rechazados
+    if: always() && github.event_name == 'push' && (needs.deploy-staging.result == 'success' || needs.deploy-staging.result == 'failure' || needs.deploy-production.result == 'success' || needs.deploy-production.result == 'failure')
+    needs: [deploy-staging, deploy-production]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Descargar métricas de los despliegues de esta ejecución
+        uses: actions/download-artifact@v4
+        with:
+          pattern: metricas-*
+          path: nuevas
+      - name: Agregar al historial y construir el sitio
+        env:
+          URL_PAGES: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: bash scripts/construir-dashboard.sh
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: sitio
+      - name: Publicar en GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@v5
 
   alerta-seguridad:
     name: Alerta de seguridad
     # Alerta: si un control de seguridad falla en develop o main, se abre (o actualiza) un issue etiquetado "seguridad".
     # En los PRs el aviso es el propio check en rojo, que bloquea el merge (protección de ramas).
     if: failure() && github.event_name == 'push'
-    needs: [analisis-sonarcloud, escaneo-secretos, auditoria-dependencias, validar-manifiestos, build-imagen]
+    needs: [analisis-sonarcloud, escaneo-secretos, auditoria-dependencias, validar-manifiestos, politicas-cumplimiento, build-imagen]
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -484,6 +734,7 @@ jobs:
             | gitleaks | ${{ needs.escaneo-secretos.result }} |
             | npm audit | ${{ needs.auditoria-dependencias.result }} |
             | Manifiestos/IaC | ${{ needs.validar-manifiestos.result }} |
+            | Políticas OPA + auditoría | ${{ needs.politicas-cumplimiento.result }} |
             | Build+Trivy | ${{ needs.build-imagen.result == 'skipped' && 'no ejecutado (bloqueado antes)' || needs.build-imagen.result }} |
         run: |
           TITULO="Fallo de controles de seguridad en ${GITHUB_REF_NAME}"

@@ -41,6 +41,16 @@ verificar "Producto inexistente"       404 GET    /api/productos/999
 verificar "Rechazar producto inválido" 400 POST   /api/productos '{"nombre":""}'
 verificar "Eliminar inexistente"       404 DELETE /api/productos/999
 
+# Observabilidad: la instancia expone métricas Prometheus (detrás de Nginx se ocultan con 404)
+if [[ "${SMOKE_METRICAS:-si}" == "si" ]]; then
+  if curl -fs "${BASE_URL}/metrics" | grep -q '^http_requests_total'; then
+    echo "  OK    Métricas Prometheus (GET /metrics)"
+  else
+    echo "  FALLO Métricas Prometheus (GET /metrics sin http_requests_total)"
+    FALLOS=$((FALLOS + 1))
+  fi
+fi
+
 # Consistencia entre réplicas: lo que se crea en una réplica debe verse desde todas
 ID=$(curl -s -X POST -H 'Content-Type: application/json' \
   -d '{"nombre":"Smoke test","precio":1,"stock":1}' "${BASE_URL}/api/productos" | sed -nE 's/.*"id":([0-9]+).*/\1/p')
