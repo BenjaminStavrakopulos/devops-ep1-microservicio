@@ -46,7 +46,7 @@ grafana /api/dashboards/uid/productos-service | jq '.dashboard' > "$DIR/grafana-
 # Loki: muestra de logs del servicio
 curl -fsG "http://localhost:3100/loki/api/v1/query_range" \
   --data-urlencode "query={namespace=\"${NS}\",app=\"productos-api\"}" --data-urlencode "limit=25" \
-  | jq '[.data.result[] | .stream as $s | .values[] | {etiquetas: $s, linea: (.[1] | fromjson? // .[1])}]' \
+  | jq '[.data.result[] | .stream as $s | .values[] | {etiquetas: $s, linea: (.[1] as $l | ($l | fromjson? // $l))}]' \
   > "$DIR/loki-muestra-logs.json"
 
 {
