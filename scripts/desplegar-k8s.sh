@@ -3,7 +3,8 @@
 # Si el despliegue o las pruebas fallan, revierte automáticamente a la revisión anterior.
 #
 # Variables:
-#   OVERLAY       staging | production
+#   OVERLAY       staging | production (entorno lógico: define el namespace productos-<OVERLAY>)
+#   KUSTOMIZE_OVERLAY  carpeta de k8s/overlays a renderizar si difiere de OVERLAY (p. ej. "nube")
 #   IMAGE         imagen a desplegar (tag o digest)
 #   CHANGE_CAUSE  texto de trazabilidad que queda en el historial del rollout (opcional)
 #   GHCR_USER / GHCR_TOKEN  credenciales para descargar la imagen desde GHCR (solo production)
@@ -12,13 +13,14 @@ set -euo pipefail
 : "${OVERLAY:?Definir OVERLAY (staging | production)}"
 : "${IMAGE:?Definir IMAGE}"
 NS="productos-${OVERLAY}"
+DIRECTORIO="${KUSTOMIZE_OVERLAY:-$OVERLAY}"
 CAUSA="${CHANGE_CAUSE:-despliegue manual de ${IMAGE}}"
 SALIDA="${SALIDA:-$PWD/manifiesto-${OVERLAY}.yaml}"
 
 # 1. Renderizar manifiestos con la imagen y anotaciones de trazabilidad (sin modificar el repositorio)
 TRABAJO="$(mktemp -d)"
 cp -r k8s "$TRABAJO/"
-pushd "$TRABAJO/k8s/overlays/$OVERLAY" > /dev/null
+pushd "$TRABAJO/k8s/overlays/$DIRECTORIO" > /dev/null
 kustomize edit set image "productos-service=${IMAGE}"
 cat >> kustomization.yaml <<EOF
 commonAnnotations:
