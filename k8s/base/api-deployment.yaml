@@ -80,6 +80,7 @@ spec:
             requests: { cpu: 100m, memory: 96Mi }
             limits: { cpu: 500m, memory: 256Mi }
           securityContext:
+            privileged: true
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
