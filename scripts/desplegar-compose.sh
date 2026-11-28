@@ -18,7 +18,15 @@ docker compose up -d --no-build --wait --wait-timeout 180
 docker compose ps
 echo "::endgroup::"
 
-bash scripts/smoke-test.sh "$URL"
+SMOKE_METRICAS=no bash scripts/smoke-test.sh "$URL"
+
+# Las métricas internas no deben quedar expuestas a través del balanceador público
+CODIGO_METRICAS="$(curl -s -o /dev/null -w '%{http_code}' "$URL/metrics")"
+if [[ "$CODIGO_METRICAS" != "404" ]]; then
+  echo "::error::/metrics es accesible a través de Nginx (HTTP $CODIGO_METRICAS)"
+  exit 1
+fi
+echo "  OK    /metrics no se expone a través del balanceador"
 
 echo "::group::Escalar la API a 5 réplicas"
 docker compose up -d --no-build --no-recreate --scale api=5 --wait --wait-timeout 120
@@ -27,4 +35,4 @@ echo "::endgroup::"
 
 # Nginx vuelve a resolver el DNS cada 5 s: se espera a que incorpore las réplicas nuevas
 sleep 6
-bash scripts/smoke-test.sh "$URL"
+SMOKE_METRICAS=no bash scripts/smoke-test.sh "$URL"
