@@ -65,15 +65,19 @@ describe('seguridad HTTP', () => {
   test('responde 500 sin exponer detalles si ocurre un error inesperado', async () => {
     const listarOriginal = repo.listar;
     repo.listar = async () => { throw new Error('detalle interno'); };
-    const errorOriginal = console.error;
-    console.error = () => {};
+    const leerErroresInternos = async () => {
+      const texto = await (await fetch(`${baseUrl}/metrics`)).text();
+      return Number(texto.match(/^productos_errores_total\{tipo="interno"[^}]*\} (\d+)/m)[1]);
+    };
+    const antes = await leerErroresInternos();
     try {
       const res = await fetch(`${baseUrl}/api/productos`);
       assert.equal(res.status, 500);
       assert.deepEqual(await res.json(), { error: 'Error interno del servidor' });
+      // El error queda contado en las métricas (lo usa la alerta de tasa de errores)
+      assert.equal(await leerErroresInternos(), antes + 1);
     } finally {
       repo.listar = listarOriginal;
-      console.error = errorOriginal;
     }
   });
 });
