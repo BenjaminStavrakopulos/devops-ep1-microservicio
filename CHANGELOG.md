@@ -4,6 +4,11 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.3.1] - 2026-11-28
+
+### Corregido
+- El job *Publicar imagen en GHCR* tomaba el primer `RepoDigests` de la imagen; en los runners con Docker y *containerd image store* ese es el digest local, y production intentaba descargar `productos-service@sha256:…` sin el registro. Ahora el digest se obtiene de la respuesta de `docker push`. El rollout fallido se revirtió automáticamente y el despliegue quedó registrado como fallo en el dashboard.
+
 ## [1.3.0] - 2026-11-28
 
 ### Agregado

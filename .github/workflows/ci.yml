@@ -524,13 +524,18 @@ jobs:
       - name: Etiquetar y publicar
         id: publicar
         run: |
+          set -o pipefail
           REPO="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME"
           VERSION="$(jq -r .version package.json)"
           for TAG in "$VERSION" "sha-${GITHUB_SHA::7}" latest; do
             docker tag "$IMAGE_NAME:$GITHUB_SHA" "$REPO:$TAG"
-            docker push "$REPO:$TAG"
+            docker push "$REPO:$TAG" | tee -a push.log
           done
-          DIGEST="$(docker image inspect "$REPO:$VERSION" --format '{{index .RepoDigests 0}}')"
+          # El digest se toma de la respuesta del registro: RepoDigests puede listar primero el digest local
+          # (Docker con containerd image store) y la referencia quedaría sin el prefijo ghcr.io/<owner>/
+          SHA="$(grep -oE 'digest: sha256:[a-f0-9]{64}' push.log | tail -1 | cut -d' ' -f2)"
+          [[ -n "$SHA" ]] || { echo "::error::No se obtuvo el digest de la imagen publicada"; exit 1; }
+          DIGEST="${REPO}@${SHA}"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           {
             echo "## Imagen publicada en GitHub Container Registry"
