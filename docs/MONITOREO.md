@@ -230,6 +230,7 @@ Las alertas con la etiqueta `servicio="productos-service"` llegan al receptor `p
 ### En el clúster de la nube (production)
 
 ```bash
+# Requiere AWS CLI con acceso a la cuenta: aws eks update-kubeconfig --name eks-productos --region us-east-1
 # Grafana (usuario admin; contraseña en el Secret grafana-admin)
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
 kubectl -n monitoring port-forward svc/grafana 3001:80          # http://localhost:3001 → Dashboards → productos-service

@@ -4,6 +4,15 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [No publicado]
+
+### Cambiado
+- Production se despliega en **Amazon EKS** en lugar de Azure AKS. El clúster se define como código con eksctl (`infra/eks/cluster.yaml`) y se crea con `scripts/nube/crear-eks.sh`; el pipeline se autentica en AWS por **OIDC** (rol IAM restringido al environment `production` de este repositorio), sin llaves de larga duración.
+- StorageClass `gp3` cifrada y metrics-server aplicados por el pipeline, porque EKS no los incluye.
+
+### Eliminado
+- Scripts de Azure AKS (`crear-aks.sh`, `eliminar-aks.sh`) y el secreto `KUBE_CONFIG_NUBE`.
+
 ## [1.3.1] - 2026-11-28
 
 ### Corregido

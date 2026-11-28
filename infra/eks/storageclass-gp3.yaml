@@ -1,0 +1,18 @@
+# StorageClass por defecto del clúster EKS: discos EBS gp3 cifrados.
+# EKS ya no marca ninguna StorageClass como predeterminada, y sin ella los PVC de PostgreSQL,
+# Prometheus, Grafana y Loki quedarían en Pending. La aplica el pipeline en cada despliegue (idempotente).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+  # Etiqueta para encontrar discos huérfanos al eliminar el clúster (scripts/nube/eliminar-eks.sh)
+  tagSpecification_1: "proyecto=productos-devops"
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer   # el disco se crea en la misma zona que el nodo del pod
+allowVolumeExpansion: true

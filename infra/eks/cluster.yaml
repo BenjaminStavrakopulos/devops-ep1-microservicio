@@ -1,0 +1,45 @@
+# Clúster de production en Amazon EKS, definido como código (eksctl).
+# Lo crea scripts/nube/crear-eks.sh; para cambiar región, tamaño o cantidad de nodos se edita este archivo.
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: eks-productos
+  region: us-east-1            # la región más barata para EC2/EKS; la latencia no es crítica en un entorno académico
+  tags:
+    proyecto: productos-devops
+
+# Control de acceso por "access entries" de EKS: el rol de GitHub Actions recibe permisos sin editar el ConfigMap aws-auth
+accessConfig:
+  authenticationMode: API_AND_CONFIG_MAP
+
+# Proveedor OIDC del clúster: lo usan los complementos (driver EBS) para obtener permisos IAM propios (IRSA)
+iam:
+  withOIDC: true
+
+# Sin NAT Gateway (≈ USD 32/mes): los nodos quedan en subredes públicas, protegidos por security groups
+vpc:
+  nat:
+    gateway: Disable
+
+addons:
+  # enableNetworkPolicy: el clúster aplica las NetworkPolicy del proyecto (la BD solo acepta tráfico de la API)
+  - name: vpc-cni
+    configurationValues: '{"enableNetworkPolicy": "true"}'
+  - name: coredns
+  - name: kube-proxy
+  # Discos EBS para los PVC de PostgreSQL, Prometheus, Grafana y Loki
+  - name: aws-ebs-csi-driver
+    wellKnownPolicies:
+      ebsCSIController: true
+
+managedNodeGroups:
+  - name: nodos
+    instanceType: t3.medium    # 2 vCPU, 4 GB; hasta 17 pods por nodo con el VPC CNI
+    desiredCapacity: 3         # 3 nodos: las réplicas de la API se reparten (topologySpreadConstraints) y entra el monitoreo
+    minSize: 0                 # permite "apagar" los nodos sin borrar el clúster (ver docs/NUBE.md)
+    maxSize: 3
+    volumeSize: 20
+    volumeType: gp3
+    tags:
+      proyecto: productos-devops

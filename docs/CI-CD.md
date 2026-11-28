@@ -121,12 +121,13 @@ Los PRs de Dependabot usan Conventional Commits (`build(deps): ...`, `ci(deps): 
 |------------|--------|--------------|---------|
 | `secrets.GITHUB_TOKEN` | GitHub la crea en cada ejecución y la revoca al terminar | Publicar en GHCR (`packages: write`), descargar en production (`packages: read`), crear issues de alerta (`issues: write`), subir SARIF (`security-events: write`) | Solo este repositorio y solo los permisos declarados en cada job |
 | `secrets.SONAR_TOKEN` | Token de análisis de SonarCloud, guardado como secreto del repositorio | Job *Análisis de código* | Solo permite enviar análisis a este proyecto |
+| Acceso a AWS (EKS) | **OIDC**: el job `deploy-production` pide a GitHub un token firmado y AWS STS lo cambia por credenciales temporales del rol `secrets.AWS_ROLE_ARN` ([docs/NUBE.md](NUBE.md#cómo-se-conecta-el-pipeline-con-aws-oidc)) | Job *Deploy a production* (`id-token: write`) | 1 hora; el rol solo acepta este repositorio desde el environment `production` y solo puede describir el clúster |
 | Contraseña de PostgreSQL | Se genera aleatoriamente (`openssl rand`) en cada despliegue y se enmascara con `::add-mask::` | Secret de Kubernetes / variable de Docker Compose | Vive solo mientras dura el entorno |
 
 **Prácticas aplicadas:**
 
 - **Mínimo privilegio:** el workflow declara `permissions: contents: read` a nivel global; cada job agrega solo lo que necesita.
-- **Tokens efímeros:** no se usan tokens personales (PAT) de larga duración.
+- **Tokens efímeros:** no se usan tokens personales (PAT) ni llaves de AWS de larga duración.
 - **Environments:** `staging` y `production` registran cada despliegue y admiten secretos y reglas de aprobación propios.
 - **Enmascarado:** GitHub reemplaza por `***` cualquier secreto que aparezca en los logs.
 - **PRs desde forks:** no reciben secretos; los despliegues solo corren en `push`.
