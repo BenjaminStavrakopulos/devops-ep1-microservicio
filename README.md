@@ -402,7 +402,20 @@ flowchart LR
 
 ### Evidencias EP3
 
-EVIDENCIAS_EP3
+| Qué se demuestra | Evidencia |
+|------------------|-----------|
+| Integración completa en un PR (checks en verde, incluido el nuevo de políticas) | [PR #40](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/40) |
+| **IE1** · Prometheus recolecta todas las réplicas y la BD | [Ejecución 46136440592](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/actions/runs/46136440592) (push a `develop`): *targets* `productos-api` 4/4 *up* y `productos-db` *up* (artefacto **metricas-staging**, `prometheus-targets.json`) |
+| **IE1** · Logs centralizados en Loki | Misma ejecución: **1.306 líneas** de log estructurado del servicio en 10 minutos; muestra en `loki-muestra-logs.json` |
+| **IE1** · Alertas cargadas y evaluándose | 9 alertas y 4 indicadores (SLI) del servicio en Prometheus; durante la prueba de carga `ProductosHpaEnElMaximo` pasó a *pending*: la alerta reacciona |
+| **IE2** · Observabilidad desplegada de forma automatizada | Paso *Instalar observabilidad*: 6 releases de Helm. Grafana 13.3 con datasources Prometheus, Loki y Alertmanager y el dashboard `productos-service` cargado solo desde el ConfigMap (`grafana-*.json`) |
+| **IE2** · Kubernetes en la nube | Job *Deploy a production (Kubernetes en la nube)*: despliega en **AKS** cuando está configurado el secreto `KUBE_CONFIG_NUBE` (lo crea [`scripts/nube/crear-aks.sh`](scripts/nube/crear-aks.sh), ver [docs/NUBE.md](docs/NUBE.md)); sin el secreto usa kind y lo advierte en el *Job Summary* |
+| **IE3** · Dashboard histórico | [GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/): tiempo de despliegue **113 s**, lead time **7,5 min**, cobertura **99,2 %**, CPU **0,028 núcleos**, memoria **53 MiB**, **0 %** de errores 5xx, **0** vulnerabilidades HIGH/CRITICAL |
+| **IE3** · Dashboard en tiempo real | Grafana `productos-service: observabilidad y CI/CD` (33 paneles); JSON exportado desde Grafana en `grafana-dashboard-productos.json` |
+| **IE5** · Políticas y auditoría en verde | Job *Políticas de cumplimiento (OPA + auditoría)*: 35 reglas, autoverificación con ejemplos inseguros y 12 controles de auditoría (artefacto **reporte-cumplimiento**) |
+| **IE5** · La auditoría encontró una brecha real | AUD-12 detectó que `develop` no exigía la rama actualizada; se corrigió y ahora ambas ramas exigen **10 checks** |
+| **IE6** · Compuerta de SLO en verde | [Ejecución 46136440592](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/actions/runs/46136440592): disponibilidad 100 %, errores 5xx 0 %, p95 **4,7 ms** con 60 s de tráfico real |
+| **IE6** · **El pipeline se detiene** ante fallas críticas | [PR #41](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/41) (contenedor privilegiado + imagen `latest` + `eval` con datos del cliente; lint y tests pasan): **OPA** `SEG-02` y `SEG-03`, **Trivy** `KSV-0017` (HIGH), **SonarCloud** Quality Gate en *ERROR* (*Security Rating* E en código nuevo). Build, e2e y despliegues **no se ejecutaron**; merge **bloqueado** |
 
 ### Decisiones técnicas EP3
 
