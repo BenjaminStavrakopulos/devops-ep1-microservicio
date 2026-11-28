@@ -4,11 +4,14 @@
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=BenjaminStavrakopulos_devops-ep1-microservicio&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=BenjaminStavrakopulos_devops-ep1-microservicio)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=BenjaminStavrakopulos_devops-ep1-microservicio&metric=coverage)](https://sonarcloud.io/summary/new_code?id=BenjaminStavrakopulos_devops-ep1-microservicio)
 
-Microservicio REST para la gestión de un catálogo de productos (**Node.js + Express + PostgreSQL**), contenerizado con **Docker**, orquestado con **Kubernetes** y **Docker Compose**, y con un pipeline **CI/CD en GitHub Actions** que automatiza todo su ciclo de vida: pruebas, análisis de seguridad, construcción de la imagen y despliegue.
+Microservicio REST para la gestión de un catálogo de productos (**Node.js + Express + PostgreSQL**), contenerizado con **Docker**, orquestado con **Kubernetes** y **Docker Compose**, y con un pipeline **CI/CD en GitHub Actions** que automatiza todo su ciclo de vida: pruebas, análisis de seguridad, políticas de cumplimiento, construcción de la imagen, despliegue y verificación con **Prometheus, Grafana y Loki**.
+
+[Dashboard de despliegues (GitHub Pages)](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) · [Monitoreo](docs/MONITOREO.md) · [Cumplimiento](docs/CUMPLIMIENTO.md) · [Nube](docs/NUBE.md)
 
 > **Ingeniería DevOps (DOY0101)** – Trabajo realizado en **pareja** por Bastián Lazo y Benjamín Stavrakopulos.
 > - **EP1** *Tu primer pipeline de despliegue*: estrategia de ramificación, convenciones y primer pipeline ([ver sección](#evaluación-parcial-1-control-de-versiones-y-colaboración)).
 > - **EP2** *Añadiéndole complejidad a nuestro pipeline*: contenedores, pruebas, seguridad, despliegue automático y orquestación (secciones siguientes).
+> - **EP3** *Monitoreo, dashboards y cumplimiento*: Prometheus, Grafana y Loki, Kubernetes en la nube (AKS), dashboards de CI/CD, políticas OPA y compuertas que detienen el pipeline ([ver sección](#evaluación-parcial-3-observabilidad-y-cumplimiento)).
 
 ## Contenido
 
@@ -23,6 +26,7 @@ Microservicio REST para la gestión de un catálogo de productos (**Node.js + Ex
 - [Evidencias](#evidencias)
 - [Decisiones técnicas](#decisiones-técnicas)
 - [API](#api)
+- [Evaluación Parcial 3: observabilidad y cumplimiento](#evaluación-parcial-3-observabilidad-y-cumplimiento)
 - [Evaluación Parcial 1: control de versiones y colaboración](#evaluación-parcial-1-control-de-versiones-y-colaboración)
 - [Documentación](#documentación)
 - [Declaración de uso de IA](#declaración-de-uso-de-inteligencia-artificial)
@@ -44,6 +48,7 @@ flowchart LR
 - **API sin estado**: todas las réplicas comparten el estado en PostgreSQL, por eso pueden escalar horizontalmente.
 - **Repositorio intercambiable**: con `DATABASE_URL` se usa PostgreSQL; sin ella, un repositorio en memoria (desarrollo y pruebas).
 - **Endpoints de operación**: `/health` (*liveness*) y `/ready` (*readiness*), más apagado ordenado ante `SIGTERM`, para que el orquestador gestione los pods sin cortar peticiones.
+- **Observable**: `/metrics` en formato Prometheus, logs JSON estructurados y cabecera `X-Request-Id` en cada respuesta ([docs/MONITOREO.md](docs/MONITOREO.md)).
 
 ## Ejecución local
 
@@ -100,7 +105,7 @@ flowchart LR
 | # | Job | Cuándo | Qué hace | Si falla |
 |---|-----|--------|----------|----------|
 | 1 | Validar convención de commits | PR | Verifica Conventional Commits en todos los commits del PR | Bloquea el PR |
-| 2 | Lint y tests (Node 22 y 24) | Siempre | ESLint + **93 pruebas** unitarias e integración, con **umbral de cobertura** obligatorio | Bloquea |
+| 2 | Lint y tests (Node 22 y 24) | Siempre | ESLint + **113 pruebas** unitarias e integración, con **umbral de cobertura** obligatorio | Bloquea |
 | 3 | Análisis de código (SonarCloud) | Siempre | Bugs, vulnerabilidades, *security hotspots*, *code smells*, duplicación y cobertura; espera el **Quality Gate** | Bloquea |
 | 4 | Escaneo de secretos (gitleaks) | Siempre | Busca credenciales en todo el historial | Bloquea |
 | 5 | Auditoría de dependencias | Siempre | `npm audit --audit-level=high` y verificación de firmas | Bloquea |
@@ -111,7 +116,11 @@ flowchart LR
 | 10 | Deploy a staging (Kubernetes) | Push a `develop` o manual | Clúster kind de 3 nodos, rollout, smoke test, **rollback automático**, pruebas de balanceo, rolling update sin caída y HPA | Rollback |
 | 11 | Publicar imagen en GHCR | Push a `main` | Publica **la misma imagen probada** (sin reconstruirla) con tags versión, `sha-*` y `latest` | — |
 | 12 | Deploy a production (Kubernetes) | Tras 11 | Igual que staging, descargando la imagen desde GHCR **por digest** | Rollback |
-| 13 | Alerta de seguridad | Si falla 3, 4, 5, 7 u 8 en `develop`/`main` | Abre o actualiza un **issue** con la etiqueta `seguridad` | — |
+| 13 | Alerta de seguridad | Si falla 3, 4, 5, 7, 8 o 14 en `develop`/`main` | Abre o actualiza un **issue** con la etiqueta `seguridad` | — |
+| 14 | Políticas de cumplimiento (OPA + auditoría) | Siempre | **conftest** con 35 reglas sobre los manifiestos renderizados, el Dockerfile y los workflows (con autoverificación) + **auditoría** de 12 controles del repositorio | Bloquea |
+| 15 | Dashboard de métricas CI/CD | Tras 10 o 12 (push) | Agrega el despliegue al historial y publica el [dashboard en GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) | — |
+
+**Desde la EP3**, los jobs 10 y 12 además instalan **Prometheus, Grafana, Loki y Alertmanager** (Helm), despliegan la app con su ServiceMonitor, alertas y dashboard, y pasan por una **compuerta de SLO**: 60 s de tráfico real y verificación con Prometheus de errores < 1%, p95 < 500 ms y 100% de réplicas disponibles. Si no se cumple, **rollback automático**. El job 12 despliega en **AKS** cuando está configurado el secreto `KUBE_CONFIG_NUBE` ([docs/NUBE.md](docs/NUBE.md)). Un workflow semanal ([`auditoria-semanal.yml`](.github/workflows/auditoria-semanal.yml)) repite la auditoría sobre `main`.
 
 Además, **Dependabot** revisa cada semana las dependencias npm, las GitHub Actions y la imagen base de Docker, y abre PRs hacia `develop`. Las alertas de seguridad de Dependabot, el *secret scanning* y la *push protection* de GitHub están activados.
 
@@ -181,7 +190,8 @@ Manifiestos en [`k8s/`](k8s) con **Kustomize** (`base/` + `overlays/staging` y `
 | Infraestructura como código | `trivy config` + `kubeconform` sobre manifiestos y Dockerfile | Bloqueo |
 | Pipeline | `permissions` mínimos por job, `GITHUB_TOKEN` efímero, versiones de herramientas fijadas | — |
 | Despliegue | Credenciales de BD aleatorias por despliegue, Pod Security *restricted*, NetworkPolicy | — |
-| Ramas | Protección de `main`/`develop`: 9 checks obligatorios | Bloqueo del merge |
+| Ramas | Protección de `main`/`develop`: 10 checks obligatorios | Bloqueo del merge |
+| Políticas | OPA/conftest (seguridad, operación y observabilidad obligatoria) + auditoría anti-manipulación de umbrales | Bloquea el build |
 | Cualquier fallo en `develop`/`main` | Job *Alerta de seguridad* | Issue `seguridad` |
 
 La prueba de que los bloqueos funcionan está en el [PR #19](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/19): agregaba `lodash@4.17.20` (CVE-2021-23337, severidad alta), la auditoría y la revisión de dependencias fallaron, no se construyó ni desplegó la imagen y el PR quedó **BLOCKED**. Política completa en [SECURITY.md](SECURITY.md).
@@ -203,7 +213,7 @@ La prueba de que los bloqueos funcionan está en el [PR #19](https://github.com/
 
 ## Cómo se garantiza la calidad
 
-1. **Política de pruebas obligatoria.** 93 pruebas con el test runner nativo de Node:
+1. **Política de pruebas obligatoria.** 113 pruebas con el test runner nativo de Node:
    - **Unitarias** (`tests/unit/`): validación (valores límite, tipos inválidos), filtros y ordenamiento, repositorio en memoria, repositorio PostgreSQL (contra una base emulada con `pg-mem`) y reintentos.
    - **Integración** (`tests/integration/`): toda la API por HTTP, readiness, apagado, cabeceras de seguridad, límite de tamaño y errores 500 sin filtrar detalles.
    - **Casos críticos**, incluida la regresión del hotfix v1.0.1 (eliminar un id inexistente borraba datos).
@@ -316,11 +326,13 @@ Variables de entorno:
 | `DB_POOL_MAX` | `10` | Conexiones máximas por réplica |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | Tiempo máximo del apagado ordenado |
 | `GIT_SHA` | `local` | Commit desplegado (lo inyecta el pipeline en la imagen) |
+| `LOG_LEVEL` | `info` | Nivel mínimo de los logs JSON: `debug`, `info`, `warn`, `error` o `silent` |
 
 | Método | Ruta                  | Descripción                     |
 |--------|-----------------------|---------------------------------|
 | GET    | `/health`             | *Liveness*: estado, versión, commit, instancia y tipo de almacenamiento |
 | GET    | `/ready`              | *Readiness*: `200` si puede recibir tráfico, `503` si la base de datos no responde o se está apagando |
+| GET    | `/metrics`            | Métricas en formato Prometheus (solo dentro del clúster; Nginx lo oculta) |
 | GET    | `/api/productos`      | Lista productos (con filtros)   |
 | GET    | `/api/productos/:id`  | Obtiene un producto por id      |
 | POST   | `/api/productos`      | Crea un producto                |
@@ -345,6 +357,62 @@ Ejemplo de producto:
 | `ordenar`   | `?ordenar=-precio` | Ordena por `nombre`, `precio` o `stock` (prefijo `-` = descendente) |
 
 ---
+
+## Evaluación Parcial 3: observabilidad y cumplimiento
+
+Objetivo: integrar **monitoreo, dashboards y políticas de cumplimiento automatizadas** en el pipeline CI/CD, con trazabilidad completa desde el desarrollo hasta producción.
+
+| Apartado | Qué se implementó | Detalle |
+|----------|-------------------|---------|
+| **1. Monitoreo** (IE1) | **Prometheus** (métricas), **Loki + Grafana Alloy** (logs), **Alertmanager** (9 alertas propias), **postgres-exporter**, kube-state-metrics y node-exporter. La API expone `/metrics` (tráfico, errores, latencia, CPU, memoria, versión) y escribe **logs JSON** con `requestId` | [docs/MONITOREO.md](docs/MONITOREO.md) |
+| **2. Kubernetes en la nube** (IE2) | `production` en **Azure Kubernetes Service** (overlay `nube`, LoadBalancer, discos administrados, NetworkPolicy aplicadas por Azure). El pipeline instala el stack de observabilidad con Helm y despliega la app **junto con** su ServiceMonitor, reglas de alerta y dashboard: todo automatizado y versionado | [docs/NUBE.md](docs/NUBE.md) |
+| **3. Dashboards** (IE3) | **Grafana** (tiempo real): disponibilidad, tráfico, errores, latencia, CPU/memoria por pod, HPA, logs, alertas y **métricas del pipeline** (cobertura, tiempo de despliegue, lead time, vulnerabilidades) vía Pushgateway. **GitHub Pages** (historial): cada despliegue con su tiempo, cobertura, CPU/memoria, errores y si pasó la compuerta | [Dashboard en GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) |
+| **4. Cumplimiento** (IE5) | **SonarCloud** (Quality Gate bloqueante), **branch protection** (10 checks obligatorios), **políticas OPA/conftest** (35 reglas sobre Kubernetes, Dockerfile y workflows, con autoverificación) y **auditoría propia** de 12 controles (anti-manipulación de umbrales, licencias, logs estructurados…), más una ejecución semanal programada | [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) |
+| **5. Documentación** (IE4) | Integración de cada herramienta en el pipeline y **tabla de decisiones**: qué métrica mirar, qué umbral y qué acción tomar | [docs/MONITOREO.md § decisiones](docs/MONITOREO.md#cómo-tomar-decisiones-con-las-métricas) |
+| **6. El pipeline se detiene** (IE6) | Cuatro compuertas: PR → código/configuración → imagen → **ejecución (SLO medido por Prometheus con rollback automático)**. PR de demostración con fallas críticas de seguridad y calidad: bloqueado, sin build ni despliegue | [Evidencias EP3](#evidencias-ep3) |
+
+### Pipeline con observabilidad
+
+```mermaid
+flowchart LR
+  subgraph C["Controles (bloquean)"]
+    t["Tests + cobertura"] --> s["SonarCloud QG"]
+    o["OPA + auditoría"]
+    sec["gitleaks · npm audit"]
+  end
+  C --> b["Build + Trivy"] --> d["Deploy K8s<br/>(kind / AKS)"]
+  d --> mon["Prometheus · Grafana · Loki<br/>instalados por Helm"]
+  d --> slo{"Compuerta SLO<br/>errores &lt; 1% · p95 &lt; 500 ms<br/>100% réplicas · logs en Loki"}
+  slo -- "no cumple" --> rb["Rollback<br/>pipeline detenido"]
+  slo -- "cumple" --> pg["Métricas CI/CD<br/>→ Pushgateway → Grafana"]
+  pg --> pages["Dashboard histórico<br/>GitHub Pages"]
+  rb --> pages
+```
+
+### Cómo estas herramientas permiten tomar decisiones
+
+| Decisión | Se toma con | Cómo |
+|----------|-------------|------|
+| **¿Se promueve esta versión?** | Compuerta de SLO (Prometheus + Loki) | Automática: si los errores, la latencia o la disponibilidad no cumplen, rollback y el job falla |
+| **¿Se puede mergear este PR?** | SonarCloud, OPA, auditoría, Trivy, npm audit, tests | Automática: un check obligatorio en rojo bloquea el merge |
+| **¿El último despliegue empeoró algo?** | Anotaciones de despliegue en Grafana + `productos_app_info` | Si la curva de errores o latencia cambia justo después de la anotación: rollback a la revisión anterior |
+| **¿Están bien los `requests`/`limits` y el HPA?** | CPU y memoria por pod, réplicas del HPA | Ajustar los overlays: los valores actuales se eligieron con esta evidencia (ver *Decisiones técnicas*) |
+| **¿El pipeline se está volviendo lento o la calidad baja?** | Historial de tiempo de despliegue, lead time y cobertura (GitHub Pages) | Revisar la etapa que creció y exigir pruebas antes de llegar al umbral |
+| **¿Qué pasó con la petición de este cliente?** | Loki filtrando por `requestId` | Réplica, versión y error exacto |
+
+### Evidencias EP3
+
+EVIDENCIAS_EP3
+
+### Decisiones técnicas EP3
+
+- **¿Por qué Prometheus + Grafana + Loki y no CloudWatch?** Son estándar en Kubernetes, gratuitos y portables: el mismo stack funciona en kind (staging, en el runner) y en AKS (production) sin cambiar nada. CloudWatch nos ataría a AWS y no podríamos probar el monitoreo en cada ejecución del pipeline.
+- **¿Por qué la configuración de monitoreo vive con la app?** El ServiceMonitor, las alertas y el dashboard se versionan en `k8s/base` y se despliegan con Kustomize. Un cambio de código y su monitoreo pasan por el mismo PR y la misma revisión, y la política OBS-01/02/03 impide desplegar algo que no se pueda observar.
+- **¿Por qué una compuerta de SLO después del despliegue?** Las pruebas de humo verifican que la app responde, pero no *cómo* responde bajo tráfico. La compuerta mide con Prometheus la tasa de errores, la latencia y la disponibilidad reales, y además prueba que el monitoreo funciona de punta a punta (Prometheus lee todas las réplicas, Loki recibe los logs, las reglas están cargadas).
+- **¿Por qué OPA/conftest además de Trivy config?** Trivy revisa configuraciones inseguras genéricas. OPA nos permite escribir **nuestras** reglas (observabilidad obligatoria, etiquetas de trazabilidad, PDB por Deployment, acciones de GitHub fijadas) y controles entre recursos.
+- **¿Por qué una auditoría que vigila los propios controles?** La forma más fácil de "pasar" un pipeline es bajar un umbral o agregar `continue-on-error`. AUD-03/04/05 convierten eso en un fallo visible que también requiere PR.
+- **¿Por qué el historial del dashboard en GitHub Pages?** Los clústeres de staging son efímeros. Pages conserva el historial de cada despliegue sin servidores adicionales y sin generar commits, porque el historial se reconstruye desde el sitio publicado.
+- **¿Por qué el pipeline cae en kind si no hay clúster en la nube?** Para que `main` siga siendo verificable aunque se apague el clúster para no gastar el crédito. El *warning* lo deja explícito en cada ejecución.
 
 ## Evaluación Parcial 1: control de versiones y colaboración
 
@@ -455,6 +523,9 @@ Resumen (el detalle está en la [guía de buenas prácticas](docs/GUIA-BUENAS-PR
 | [docs/CI-CD.md](docs/CI-CD.md) | Cada etapa del pipeline, su rol en CI/CD y manejo de credenciales |
 | [docs/ORQUESTACION.md](docs/ORQUESTACION.md) | Kubernetes y Docker Compose: recursos, escalado, estabilidad y ejecución local |
 | [docs/TRAZABILIDAD.md](docs/TRAZABILIDAD.md) | Registro del flujo GitFlow: comandos, PRs, tags y cómo rastrear cada cambio |
+| [docs/MONITOREO.md](docs/MONITOREO.md) | Prometheus, Grafana, Loki y Alertmanager: métricas, logs, dashboards, alertas, integración con el pipeline y **cómo tomar decisiones** con cada métrica |
+| [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) | Políticas OPA, auditoría, SonarCloud, branch protection y las **compuertas que detienen el pipeline** |
+| [docs/NUBE.md](docs/NUBE.md) | Despliegue de production en Azure Kubernetes Service: creación, costos y operación |
 | [docs/GUIA-BUENAS-PRACTICAS.md](docs/GUIA-BUENAS-PRACTICAS.md) | Naming de ramas, commits, flujos de merge, revisión, versionado, estructura de carpetas |
 | [SECURITY.md](SECURITY.md) | Política de seguridad y controles automáticos |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Pasos rápidos para contribuir |
@@ -537,7 +608,13 @@ También me sirvió ver cómo los controles de seguridad actúan de verdad. Un P
 
 #### Reflexión de Benjamín Stavrakopulos
 
-> *(Escribe aquí tu reflexión personal, sin apoyo de IA.)*
+En esta segunda evaluación pude profundizar bastante más en lo que significa trabajar con DevOps, ya que pasamos de tener un pipeline relativamente sencillo a implementar un flujo mucho más completo, donde se integran pruebas automatizadas, análisis de seguridad, contenedores y despliegues con Kubernetes.
+
+Una de las cosas que más me sirvió fue trabajar con Docker y Kubernetes, porque pude entender mejor cómo funciona una aplicación cuando necesita ejecutarse en diferentes entornos y soportar varias instancias al mismo tiempo. También aprendí la importancia de utilizar una base de datos externa, como PostgreSQL, en lugar de depender únicamente de la memoria de la aplicación, especialmente cuando se trabaja con múltiples réplicas.
+
+Otro aspecto que considero importante fue implementar controles de seguridad dentro del pipeline. Al principio podía parecer que eran pasos adicionales, pero al ver cómo una dependencia vulnerable podía bloquear automáticamente un Pull Request, entendí que estas herramientas cumplen un papel fundamental para evitar que errores o problemas de seguridad lleguen a producción.
+
+En general, este trabajo me permitió llevar a la práctica muchos de los conceptos vistos en clases y entender cómo se relacionan entre sí dentro de un proyecto real. Creo que uno de los mayores aprendizajes fue darme cuenta de que DevOps no consiste solamente en automatizar despliegues, sino también en mantener un proceso de desarrollo ordenado, seguro y confiable. Sin duda, hay aspectos que todavía puedo seguir mejorando, pero siento que esta experiencia me entregó una base mucho más sólida para enfrentar proyectos de este tipo en el futuro.
 
 ## Autores
 

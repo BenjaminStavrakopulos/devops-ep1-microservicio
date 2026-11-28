@@ -1,0 +1,114 @@
+# Indicadores (SLI) precalculados y alertas del microservicio.
+# Cada alerta indica en "decision" qué acción técnica corresponde tomar (ver docs/MONITOREO.md).
+# Objetivos (SLO): disponibilidad >= 99%, errores 5xx < 1% (alerta crítica sobre 5%), latencia p95 < 500 ms.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: productos-service
+  labels:
+    app.kubernetes.io/name: productos-api
+spec:
+  groups:
+    - name: productos-service.sli
+      interval: 30s
+      rules:
+        - record: productos:http_requests:rate5m
+          expr: sum by (namespace) (rate(http_requests_total{job="productos-api"}[5m]))
+        - record: productos:http_errores:ratio_rate5m
+          expr: |
+            sum by (namespace) (rate(http_requests_total{job="productos-api", status_code=~"5.."}[5m]))
+            /
+            sum by (namespace) (rate(http_requests_total{job="productos-api"}[5m]))
+        - record: productos:http_latencia_p95:5m
+          expr: histogram_quantile(0.95, sum by (namespace, le) (rate(http_request_duration_seconds_bucket{job="productos-api"}[5m])))
+        - record: productos:disponibilidad:ratio
+          expr: avg by (namespace) (up{job="productos-api"})
+
+    - name: productos-service.alertas
+      rules:
+        - alert: ProductosApiCaida
+          expr: sum by (namespace) (up{job="productos-api"}) == 0
+          for: 1m
+          labels: { severity: critical, servicio: productos-service }
+          annotations:
+            summary: "Ninguna réplica de productos-api responde en {{ $labels.namespace }}"
+            decision: "Revisar el último despliegue (rollout history) y hacer rollback si coincide; revisar eventos y logs del pod."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosReplicasNoDisponibles
+          expr: avg by (namespace) (up{job="productos-api"}) < 1
+          for: 5m
+          labels: { severity: warning, servicio: productos-service }
+          annotations:
+            summary: "Solo el {{ $value | humanizePercentage }} de las réplicas responde en {{ $labels.namespace }}"
+            decision: "Capacidad reducida: revisar reinicios (OOMKilled, probes) antes de que se pierda el servicio."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosTasaErroresAlta
+          expr: productos:http_errores:ratio_rate5m > 0.05
+          for: 5m
+          labels: { severity: critical, servicio: productos-service }
+          annotations:
+            summary: "{{ $value | humanizePercentage }} de las peticiones responde 5xx en {{ $labels.namespace }}"
+            decision: "Congelar despliegues; si empezó tras un despliegue, rollback. Buscar la causa en Loki con {level=\"error\"}."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosLatenciaAlta
+          expr: productos:http_latencia_p95:5m > 0.5
+          for: 10m
+          labels: { severity: warning, servicio: productos-service }
+          annotations:
+            summary: "Latencia p95 de {{ $value | humanizeDuration }} en {{ $labels.namespace }} (SLO: 500 ms)"
+            decision: "Si la CPU está en el límite, subir maxReplicas del HPA o requests; si no, revisar consultas a la base de datos."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosErroresInternos
+          expr: sum by (namespace) (increase(productos_errores_total{tipo="interno"}[10m])) > 5
+          for: 0m
+          labels: { severity: warning, servicio: productos-service }
+          annotations:
+            summary: "{{ $value }} errores internos en 10 minutos en {{ $labels.namespace }}"
+            decision: "Errores no controlados en el código: abrir un issue con el requestId de los logs y priorizar el fix."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosMemoriaCercaDelLimite
+          expr: |
+            max by (namespace, pod) (container_memory_working_set_bytes{namespace=~"productos-.*", container="api"})
+            /
+            max by (namespace, pod) (kube_pod_container_resource_limits{namespace=~"productos-.*", container="api", resource="memory"})
+            > 0.9
+          for: 10m
+          labels: { severity: warning, servicio: productos-service }
+          annotations:
+            summary: "El pod {{ $labels.pod }} usa el {{ $value | humanizePercentage }} de su límite de memoria"
+            decision: "Riesgo de OOMKilled: revisar fugas de memoria (heap en el dashboard) o ajustar limits.memory."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosReiniciosFrecuentes
+          expr: sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{namespace=~"productos-.*"}[15m])) > 2
+          for: 0m
+          labels: { severity: warning, servicio: productos-service }
+          annotations:
+            summary: "El pod {{ $labels.pod }} se reinició {{ $value }} veces en 15 minutos"
+            decision: "Revisar el motivo del último reinicio (kubectl describe pod) y los logs previos (--previous)."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosHpaEnElMaximo
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace=~"productos-.*", horizontalpodautoscaler="productos-api"}
+            >= kube_horizontalpodautoscaler_spec_max_replicas{namespace=~"productos-.*", horizontalpodautoscaler="productos-api"}
+          for: 15m
+          labels: { severity: warning, servicio: productos-service }
+          annotations:
+            summary: "El HPA lleva 15 minutos en el máximo de réplicas en {{ $labels.namespace }}"
+            decision: "La demanda supera la capacidad planificada: aumentar maxReplicas o los nodos del clúster."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones
+
+        - alert: ProductosBaseDatosCaida
+          expr: pg_up{job="productos-db"} == 0
+          for: 1m
+          labels: { severity: critical, servicio: productos-service }
+          annotations:
+            summary: "PostgreSQL no responde en {{ $labels.namespace }}"
+            decision: "Las réplicas de la API salen del Service (readiness). Revisar el pod productos-db-0 y su volumen."
+            runbook_url: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/blob/main/docs/MONITOREO.md#alertas-y-decisiones

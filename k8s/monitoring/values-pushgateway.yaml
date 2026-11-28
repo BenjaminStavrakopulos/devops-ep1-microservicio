@@ -1,0 +1,12 @@
+# Pushgateway: recibe las métricas del pipeline CI/CD (cobertura, pruebas, duración del despliegue,
+# vulnerabilidades) para que Grafana las muestre junto a las métricas de ejecución del servicio.
+fullnameOverride: pushgateway
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  honorLabels: true   # conserva las etiquetas que envía el pipeline (commit, entorno)
+resources:
+  requests: { cpu: 10m, memory: 16Mi }
+  limits: { memory: 64Mi }
+persistentVolume:
+  enabled: false
