@@ -637,6 +637,21 @@ Otro aspecto que considero importante fue implementar controles de seguridad den
 
 En general, este trabajo me permitió llevar a la práctica muchos de los conceptos vistos en clases y entender cómo se relacionan entre sí dentro de un proyecto real. Creo que uno de los mayores aprendizajes fue darme cuenta de que DevOps no consiste solamente en automatizar despliegues, sino también en mantener un proceso de desarrollo ordenado, seguro y confiable. Sin duda, hay aspectos que todavía puedo seguir mejorando, pero siento que esta experiencia me entregó una base mucho más sólida para enfrentar proyectos de este tipo en el futuro.
 
+### EP2
+
+#### Reflexión de Bastián Lazo
+
+En esta tercera evaluación seguimos aumentando la complejidad del pipeline, esta vez incorporando herramientas de monitoreo como Prometheus, Grafana y Loki, además de políticas de cumplimiento y el despliegue en la nube mediante AWS. Si bien en la evaluación anterior ya contábamos con diversas etapas de validación, en esta pude entender mejor la importancia de seguir revisando el comportamiento de la aplicación incluso después de su despliegue.
+
+Mi aporte al trabajo en pareja estuvo principalmente en la implementación del despliegue en AWS, siendo también una de las cosas que más me costó durante esta evaluación, debido a las limitaciones del plan gratuito y los problemas que tuvimos al conectar el pipeline con el entorno en la nube. Esto nos llevó a buscar distintas alternativas hasta conseguir que el despliegue funcionara correctamente.
+
+Algo que me pareció bastante interesante fue poder visualizar las métricas de la aplicación en tiempo real, como el consumo de recursos, los tiempos de respuesta y la disponibilidad de las réplicas. También le encontré bastante sentido a incorporar validaciones en base a estas métricas, ya que un despliegue exitoso no significa necesariamente que la aplicación esté funcionando de la manera esperada.
+
+Haciendo una comparación con la primera evaluación, considero que el proyecto evolucionó bastante y que a medida que fuimos incorporando nuevas herramientas pude conectar diversos conceptos vistos en clases. Esta experiencia también me permitió identificar varias cosas que pasaba por alto en mis proyectos anteriores. Me quedo principalmente con la importancia de mantener un flujo de trabajo automatizado, seguro y que permita detectar problemas de manera temprana, algo que espero aplicar en mis futuros proyectos.
+
+
+#### Reflexión de Benjamín Stavrakopulos
+
 ## Autores
 
 - **Bastián Lazo** – [@BastianLazo](https://github.com/BastianLazo)
