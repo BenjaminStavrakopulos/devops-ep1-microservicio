@@ -4,10 +4,19 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.4.0] - 2026-11-28
+
+### Cambiado
+- Production se despliega en **Kubernetes (k3s) sobre 2 instancias EC2 de AWS** en lugar de Azure AKS. El clúster se crea con `scripts/nube/crear-k3s.sh` y se opera con `operar-k3s.sh` (apagar, encender, acceso) y `eliminar-k3s.sh`. Se eligió k3s porque el plan gratuito de AWS bloquea EKS (#48).
+- El pipeline se autentica en AWS por **OIDC** (rol IAM restringido al environment `production` de este repositorio, con permisos mínimos), sin llaves de larga duración; enciende las instancias si están apagadas y abre la API de Kubernetes solo para la IP del runner durante el despliegue (#48).
+
+### Eliminado
+- Scripts de Azure AKS (`crear-aks.sh`, `eliminar-aks.sh`) y la variable `NUBE_PROVEEDOR`.
+
 ## [1.3.1] - 2026-11-28
 
 ### Corregido
-- El job *Publicar imagen en GHCR* tomaba el primer `RepoDigests` de la imagen; en los runners con Docker y *containerd image store* ese es el digest local, y production intentaba descargar `productos-service@sha256:…` sin el registro. Ahora el digest se obtiene de la respuesta de `docker push`. El rollout fallido se revirtió automáticamente y el despliegue quedó registrado como fallo en el dashboard.
+- El job *Publicar imagen en GHCR* tomaba el primer `RepoDigests` de la imagen; en los runners con Docker y *containerd image store* ese es el digest local, y production intentaba descargar `productos-service@sha256:…` sin el registro. Ahora el digest se obtiene de la respuesta de `docker push`. El rollout fallido se detuvo con rollback automático (falló antes de la compuerta de SLO, por eso no aparece en el historial del dashboard, que registra los despliegues que llegan a la compuerta).
 
 ## [1.3.0] - 2026-11-28
 
