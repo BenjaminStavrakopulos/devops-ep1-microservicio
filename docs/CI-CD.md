@@ -7,7 +7,7 @@ Este documento explica cómo está automatizada la integración y el despliegue 
 - **Integración continua (CI):** cada cambio que se sube al repositorio se compila, analiza y prueba automáticamente, de modo que los errores se detectan minutos después de introducirlos y no al final del sprint.
 - **Entrega/Despliegue continuo (CD):** si la integración es exitosa, el artefacto resultante (aquí, una imagen Docker) se despliega automáticamente en un entorno (*staging*) o se publica y despliega en producción.
 
-**GitHub Actions** es el motor de automatización integrado en GitHub. Escucha eventos del repositorio (push, pull request, ejecución manual) y ejecuta *workflows* definidos en YAML dentro de `.github/workflows/`. Cada workflow tiene *jobs* que corren en máquinas virtuales efímeras (*runners*). Esos runners son nuestro **entorno cloud simulado**: infraestructura creada bajo demanda y destruida al terminar, donde levantamos incluso un clúster Kubernetes completo.
+**GitHub Actions** es el motor de automatización integrado en GitHub. Escucha eventos del repositorio (push, pull request, ejecución manual) y ejecuta *workflows* definidos en YAML dentro de `.github/workflows/`. Cada workflow tiene *jobs* que corren en máquinas virtuales efímeras (*runners*). Esos runners son nuestro **entorno cloud simulado** para staging: infraestructura creada bajo demanda y destruida al terminar, donde levantamos incluso un clúster Kubernetes completo. Production, en cambio, se despliega en un clúster Kubernetes real en **AWS** ([NUBE.md](NUBE.md)).
 
 Como el pipeline vive en el mismo repositorio que el código, se versiona, se revisa por PR y queda trazado igual que cualquier otro cambio (*pipeline as code*).
 
@@ -97,8 +97,8 @@ Crea un clúster **kind** de 3 nodos, instala metrics-server, carga la imagen y 
 ### 11. Publicar imagen en GHCR (push a `main`)
 Carga **la misma imagen** que pasó los controles (no la reconstruye: *build once, deploy many*), la etiqueta con la versión, `sha-<commit>` y `latest`, la publica en `ghcr.io/benjaminstavrakopulos/productos-service` y entrega su **digest** al job siguiente.
 
-### 12. Deploy a production en Kubernetes
-Igual que staging, con el overlay `production` (más réplicas, más recursos, HPA 3–8). La imagen se descarga **desde GHCR por digest**, usando un `imagePullSecret` creado con el token temporal del job. **Rol:** despliegue continuo a producción con una referencia inmutable a la imagen.
+### 12. Deploy a production en Kubernetes (AWS)
+Se conecta al clúster **k3s de 2 nodos en AWS EC2** con el kubeconfig del secreto `KUBE_CONFIG_NUBE` y aplica el overlay `nube` (production con más réplicas, más recursos, HPA 3–8 y un Service `LoadBalancer` con IP pública). Instala o actualiza la observabilidad, despliega la imagen **desde GHCR por digest**, pasa la compuerta de SLO, verifica la URL pública y ejecuta las pruebas de orquestación. Sin el secreto, usa un clúster kind efímero y lo advierte. **Rol:** despliegue continuo a producción en la nube con una referencia inmutable a la imagen.
 
 ### 13. Alerta de seguridad
 Si en un push a `develop` o `main` falla SonarCloud, gitleaks, npm audit, la validación de IaC o el build/Trivy, este job abre un **issue** con la etiqueta `seguridad` (o comenta en el existente) con el commit, el enlace a la ejecución y el resultado de cada control. En los PRs, el aviso es el propio check en rojo, que bloquea el merge.
