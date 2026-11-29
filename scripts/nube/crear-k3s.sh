@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Crea el clúster de production en AWS: Kubernetes (k3s) sobre 2 máquinas EC2, y lo conecta con el pipeline
-# mediante OIDC (sin llaves de AWS). Funciona dentro del plan gratuito de AWS (m7i-flex.large es apta).
+# Crea el clúster de production en AWS: Kubernetes (k3s) sobre 2 máquinas EC2, y entrega el kubeconfig
+# que usa el pipeline. Funciona dentro del plan gratuito de AWS (m7i-flex.large es apta).
 # Se ejecuta UNA vez desde AWS CloudShell:
 #
 #   git clone -b <rama> https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio.git
 #   cd devops-ep1-microservicio && bash scripts/nube/crear-k3s.sh
 #
-# Crea: security group, par de llaves SSH, Elastic IP, 2 instancias EC2 (k3s server + agent),
-#       proveedor OIDC de GitHub y el rol IAM que usa el pipeline.
+# Crea: security group, par de llaves SSH, Elastic IP y 2 instancias EC2 (k3s server + agent).
 # Consumo del crédito (us-east-1): ≈ USD 0,20/h encendido; ≈ USD 0,30/día apagado (discos + IP).
 # Apagar / encender:  bash scripts/nube/operar-k3s.sh apagar | encender
 # Eliminar todo:      bash scripts/nube/eliminar-k3s.sh
@@ -31,7 +30,7 @@ SUBRED="$(aws ec2 describe-subnets --filters Name=vpc-id,Values="$VPC" Name=defa
 SG="$(id_security_group)"
 if [[ "$SG" == "None" || -z "$SG" ]]; then
   SG="$(aws ec2 create-security-group --group-name "$NOMBRE" --vpc-id "$VPC" \
-    --description "k3s productos-service (API publica en 80; 6443 solo bajo demanda)" \
+    --description "k3s productos-service (API publica en 80; Kubernetes en 6443 con certificado)" \
     --tag-specifications "ResourceType=security-group,Tags=[{Key=proyecto,Value=${PROYECTO}}]" \
     --query GroupId --output text)"
   # Tráfico entre los nodos del clúster (API de Kubernetes, kubelet, VXLAN de flannel)
@@ -40,9 +39,10 @@ if [[ "$SG" == "None" || -z "$SG" ]]; then
   aws ec2 authorize-security-group-ingress --group-id "$SG" \
     --ip-permissions 'IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0,Description=API productos-service}]' > /dev/null
 fi
+abrir_api_kubernetes "$SG"
 echo "Security group: ${SG}"
 
-# Acceso temporal desde CloudShell (SSH y API de Kubernetes); se revoca al terminar
+# Acceso SSH temporal desde CloudShell; se revoca al terminar
 abrir_acceso_temporal "$SG"
 trap 'cerrar_acceso_temporal "$SG"' EXIT
 
@@ -113,38 +113,7 @@ for _ in $(seq 1 30); do
 done
 kubectl get nodes -o wide
 
-# --- 6. Confianza GitHub Actions -> AWS (OIDC) y permisos mínimos del rol ---------------------------
-CUENTA="$(aws sts get-caller-identity --query Account --output text)"
-PROVEEDOR_ARN="arn:aws:iam::${CUENTA}:oidc-provider/token.actions.githubusercontent.com"
-if ! aws iam get-open-id-connect-provider --open-id-connect-provider-arn "$PROVEEDOR_ARN" > /dev/null 2>&1; then
-  aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com \
-    --client-id-list sts.amazonaws.com --thumbprint-list 6938fd4d98bab03faadb97b34396831e3780aea1 > /dev/null
-fi
-
-# Solo este repositorio, desde el environment "production" (que corre en main tras pasar todos los controles)
-CONFIANZA="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Federated\":\"${PROVEEDOR_ARN}\"},
-\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringEquals\":{\"token.actions.githubusercontent.com:aud\":\"sts.amazonaws.com\",
-\"token.actions.githubusercontent.com:sub\":\"repo:${REPO}:environment:production\"}}}]}"
-if aws iam get-role --role-name "$ROL_GITHUB" > /dev/null 2>&1; then
-  aws iam update-assume-role-policy --role-name "$ROL_GITHUB" --policy-document "$CONFIANZA"
-else
-  aws iam create-role --role-name "$ROL_GITHUB" --assume-role-policy-document "$CONFIANZA" \
-    --description "GitHub Actions (${REPO}) despliega en k3s" --tags Key=proyecto,Value="$PROYECTO" > /dev/null
-fi
-
-# El pipeline solo puede: encender las instancias del proyecto y abrir/cerrar el puerto 6443 en este security group
-aws iam put-role-policy --role-name "$ROL_GITHUB" --policy-name operar-k3s --policy-document "{
-  \"Version\": \"2012-10-17\",
-  \"Statement\": [
-    {\"Effect\": \"Allow\", \"Action\": [\"ec2:DescribeInstances\", \"ec2:DescribeSecurityGroups\", \"ec2:DescribeSecurityGroupRules\"], \"Resource\": \"*\"},
-    {\"Effect\": \"Allow\", \"Action\": \"ec2:StartInstances\", \"Resource\": \"arn:aws:ec2:${REGION}:${CUENTA}:instance/*\",
-     \"Condition\": {\"StringEquals\": {\"aws:ResourceTag/proyecto\": \"${PROYECTO}\"}}},
-    {\"Effect\": \"Allow\", \"Action\": [\"ec2:AuthorizeSecurityGroupIngress\", \"ec2:RevokeSecurityGroupIngress\"],
-     \"Resource\": \"arn:aws:ec2:${REGION}:${CUENTA}:security-group/${SG}\"}
-  ]
-}"
-ROL_ARN="$(aws iam get-role --role-name "$ROL_GITHUB" --query Role.Arn --output text)"
-
+# --- 6. kubeconfig para GitHub Actions -------------------------------------------------------------
 KUBECONFIG_B64="$HOME/kubeconfig-nube.b64"
 base64 -w0 "$HOME/.kube/config" > "$KUBECONFIG_B64"
 
@@ -156,18 +125,15 @@ Clúster listo: http://${IP_PUBLICA} (la API aparece después del primer desplie
 Conectar el repositorio (GitHub > Settings > Secrets and variables > Actions):
 
   Pestaña "Secrets" -> New repository secret
-      AWS_ROLE_ARN      = ${ROL_ARN}
       KUBE_CONFIG_NUBE  = (contenido de ${KUBECONFIG_B64}; ver con:  cat ${KUBECONFIG_B64})
-
-  Pestaña "Variables" -> New repository variable
-      AWS_REGION        = ${REGION}
 
 El kubeconfig da acceso de administrador al clúster: pegarlo solo como secreto y luego
 borrar el archivo con:  rm ${KUBECONFIG_B64}
 
 Recomendado: hacer público el paquete en GHCR (Packages > productos-service > Package settings).
 
+Las instancias deben estar encendidas cuando el pipeline despliega en main.
 Apagar (no consume crédito de cómputo):  bash scripts/nube/operar-k3s.sh apagar
-Encender / acceso con kubectl:            bash scripts/nube/operar-k3s.sh encender | acceso
+Encender:                                 bash scripts/nube/operar-k3s.sh encender
 ==============================================================================================
 EOF
