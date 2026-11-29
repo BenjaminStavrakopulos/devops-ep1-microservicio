@@ -2,9 +2,9 @@
 # Operación diaria del clúster k3s en AWS (desde CloudShell, en la carpeta del repositorio).
 #
 #   bash scripts/nube/operar-k3s.sh apagar     detiene las 2 instancias (deja de consumir crédito de cómputo)
-#   bash scripts/nube/operar-k3s.sh encender   las vuelve a encender (el pipeline también lo hace solo)
-#   bash scripts/nube/operar-k3s.sh acceso     abre 22/6443 para tu IP actual y deja kubectl listo
-#   bash scripts/nube/operar-k3s.sh cerrar     revoca ese acceso
+#   bash scripts/nube/operar-k3s.sh encender   las vuelve a encender (necesario antes de desplegar en main)
+#   bash scripts/nube/operar-k3s.sh acceso     deja kubectl listo (abre SSH para tu IP si falta el kubeconfig)
+#   bash scripts/nube/operar-k3s.sh cerrar     revoca el acceso SSH
 #   bash scripts/nube/operar-k3s.sh estado     instancias, IP pública y nodos
 set -euo pipefail
 
@@ -32,15 +32,14 @@ case "${1:-estado}" in
     echo "Encendidas. k3s tarda ~1 minuto en quedar listo. API: http://${IP_PUBLICA}"
     ;;
   acceso)
-    abrir_acceso_temporal "$SG"
     if [[ ! -f "$HOME/.kube/config" && -f "$LLAVE" ]]; then
+      abrir_acceso_temporal "$SG"
       mkdir -p "$HOME/.kube"
       ssh -i "$LLAVE" -o StrictHostKeyChecking=accept-new "ubuntu@${IP_PUBLICA}" 'sudo cat /etc/rancher/k3s/k3s.yaml' \
         | sed "s#https://127.0.0.1:6443#https://${IP_PUBLICA}:6443#" > "$HOME/.kube/config"
       chmod 600 "$HOME/.kube/config"
     fi
     kubectl get nodes -o wide
-    echo "Al terminar: bash scripts/nube/operar-k3s.sh cerrar"
     ;;
   cerrar)
     cerrar_acceso_temporal "$SG"
