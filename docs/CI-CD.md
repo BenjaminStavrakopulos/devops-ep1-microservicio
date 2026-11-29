@@ -121,7 +121,8 @@ Los PRs de Dependabot usan Conventional Commits (`build(deps): ...`, `ci(deps): 
 |------------|--------|--------------|---------|
 | `secrets.GITHUB_TOKEN` | GitHub la crea en cada ejecución y la revoca al terminar | Publicar en GHCR (`packages: write`), descargar en production (`packages: read`), crear issues de alerta (`issues: write`), subir SARIF (`security-events: write`) | Solo este repositorio y solo los permisos declarados en cada job |
 | `secrets.SONAR_TOKEN` | Token de análisis de SonarCloud, guardado como secreto del repositorio | Job *Análisis de código* | Solo permite enviar análisis a este proyecto |
-| Acceso a AWS (EKS) | **OIDC**: el job `deploy-production` pide a GitHub un token firmado y AWS STS lo cambia por credenciales temporales del rol `secrets.AWS_ROLE_ARN` ([docs/NUBE.md](NUBE.md#cómo-se-conecta-el-pipeline-con-aws-oidc)) | Job *Deploy a production* (`id-token: write`) | 1 hora; el rol solo acepta este repositorio desde el environment `production` y solo puede describir el clúster |
+| Acceso a AWS | **OIDC**: el job `deploy-production` pide a GitHub un token firmado y AWS STS lo cambia por credenciales temporales del rol `secrets.AWS_ROLE_ARN` ([docs/NUBE.md](NUBE.md#cómo-se-conecta-el-pipeline-con-aws)) | Job *Deploy a production* (`id-token: write`) | 1 hora; el rol solo acepta este repositorio desde el environment `production` y solo puede encender las instancias del proyecto y abrir/cerrar el puerto 6443 |
+| `secrets.KUBE_CONFIG_NUBE` | kubeconfig del clúster k3s (certificado de cliente), generado por `scripts/nube/crear-k3s.sh` | Job *Deploy a production* | Solo sirve con el puerto 6443 abierto, que el job abre para su propia IP y cierra al terminar |
 | Contraseña de PostgreSQL | Se genera aleatoriamente (`openssl rand`) en cada despliegue y se enmascara con `::add-mask::` | Secret de Kubernetes / variable de Docker Compose | Vive solo mientras dura el entorno |
 
 **Prácticas aplicadas:**

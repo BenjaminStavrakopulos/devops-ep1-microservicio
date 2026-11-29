@@ -4,7 +4,7 @@
 #                          -> imagen + Trivy -> e2e Compose
 #   push -> develop      : controles -> imagen + Trivy -> staging en Kubernetes (kind) con Prometheus, Grafana y Loki
 #                          -> compuerta de SLO (rollback si no se cumple) -> dashboard de métricas en GitHub Pages
-#   push -> main         : controles -> imagen + Trivy -> GHCR -> production en Kubernetes en la nube (Amazon EKS vía
+#   push -> main         : controles -> imagen + Trivy -> GHCR -> production en Kubernetes en la nube (k3s en AWS vía
 #                          OIDC si está configurado AWS_ROLE_ARN; si no, kind) -> compuerta de SLO -> dashboard
 #   Si falla un control de seguridad en develop/main se abre un issue "seguridad" (alerta).
 name: CI/CD
@@ -563,26 +563,26 @@ jobs:
       OVERLAY: production
     steps:
       - uses: actions/checkout@v5
-      # Con el secreto AWS_ROLE_ARN y las variables AWS_REGION / EKS_CLUSTER (los entrega scripts/nube/crear-eks.sh)
-      # se despliega en Amazon EKS; sin ellos, en un clúster efímero kind para que el pipeline siga siendo verificable.
+      # Con los secretos AWS_ROLE_ARN y KUBE_CONFIG_NUBE y la variable AWS_REGION (los entrega scripts/nube/crear-k3s.sh)
+      # se despliega en el clúster k3s de AWS; sin ellos, en un clúster efímero kind para que el pipeline siga siendo verificable.
       - name: Seleccionar el clúster de destino
         id: destino
         env:
           AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
           AWS_REGION: ${{ vars.AWS_REGION }}
-          EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+          KUBE_CONFIG_NUBE: ${{ secrets.KUBE_CONFIG_NUBE }}
         run: |
-          if [[ -n "$AWS_ROLE_ARN" && -n "$AWS_REGION" && -n "$EKS_CLUSTER" ]]; then
+          if [[ -n "$AWS_ROLE_ARN" && -n "$AWS_REGION" && -n "$KUBE_CONFIG_NUBE" ]]; then
             {
               echo "KUSTOMIZE_OVERLAY=nube"
               echo "PERFIL_MONITOREO=nube"
             } >> "$GITHUB_ENV"
             echo "nube=true" >> "$GITHUB_OUTPUT"
-            echo "### Destino: Amazon EKS \`${EKS_CLUSTER}\` (${AWS_REGION}), clúster persistente en la nube" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Destino: Kubernetes (k3s) en AWS EC2 · ${AWS_REGION}, clúster persistente de 2 nodos" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "nube=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No está configurado AWS_ROLE_ARN / AWS_REGION / EKS_CLUSTER: production se despliega en un clúster efímero (kind). Ver docs/NUBE.md"
-            echo "### Destino: clúster efímero kind (configurar AWS_ROLE_ARN, AWS_REGION y EKS_CLUSTER para usar EKS)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::No están configurados AWS_ROLE_ARN / KUBE_CONFIG_NUBE / AWS_REGION: production se despliega en un clúster efímero (kind). Ver docs/NUBE.md"
+            echo "### Destino: clúster efímero kind (configurar AWS_ROLE_ARN, KUBE_CONFIG_NUBE y AWS_REGION para usar AWS)" >> "$GITHUB_STEP_SUMMARY"
           fi
       # OIDC: GitHub emite un token firmado para este job y AWS lo cambia por credenciales temporales (1 h)
       # del rol, que solo acepta este repositorio desde el environment production
@@ -593,15 +593,36 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: github-${{ github.run_id }}
-      - name: Conectar con el clúster EKS
+      # La API de Kubernetes (6443) está cerrada a internet: se abre solo para la IP de este runner
+      # y se vuelve a cerrar al final del job (paso "Cerrar acceso al clúster")
+      - name: Conectar con el clúster k3s en AWS
         if: steps.destino.outputs.nube == 'true'
         env:
-          EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+          KUBE_CONFIG_NUBE: ${{ secrets.KUBE_CONFIG_NUBE }}
         run: |
-          aws eks update-kubeconfig --name "$EKS_CLUSTER"
+          SG="$(aws ec2 describe-security-groups --filters Name=group-name,Values=productos-k3s --query 'SecurityGroups[0].GroupId' --output text)"
+          echo "NUBE_SG=$SG" >> "$GITHUB_ENV"
+          # Encender las instancias si se apagaron para ahorrar crédito
+          APAGADAS="$(aws ec2 describe-instances --filters Name=tag:proyecto,Values=productos-devops Name=instance-state-name,Values=stopped,stopping \
+            --query 'Reservations[].Instances[].InstanceId' --output text)"
+          if [[ -n "$APAGADAS" ]]; then
+            echo "::notice::Encendiendo las instancias del clúster: $APAGADAS"
+            aws ec2 wait instance-stopped --instance-ids $APAGADAS
+            aws ec2 start-instances --instance-ids $APAGADAS > /dev/null
+            aws ec2 wait instance-running --instance-ids $APAGADAS
+          fi
+          IP_RUNNER="$(curl -sf https://checkip.amazonaws.com | tr -d '[:space:]')"
+          echo "IP_RUNNER=$IP_RUNNER" >> "$GITHUB_ENV"
+          aws ec2 authorize-security-group-ingress --group-id "$SG" --ip-permissions \
+            "IpProtocol=tcp,FromPort=6443,ToPort=6443,IpRanges=[{CidrIp=${IP_RUNNER}/32,Description=github-actions-${GITHUB_RUN_ID}}]" > /dev/null
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG_NUBE" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+          # IP pública del clúster (Elastic IP), tomada del kubeconfig
+          echo "NUBE_HOST=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' | sed -E 's#https://([^:]+):.*#\1#')" >> "$GITHUB_ENV"
+          for _ in $(seq 1 30); do kubectl get nodes > /dev/null 2>&1 && break; sleep 10; done
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl get nodes -o wide
-          # EKS no trae una StorageClass predeterminada: sin ella los PVC (PostgreSQL, Prometheus, Loki) quedan en Pending
-          kubectl apply -f infra/eks/storageclass-gp3.yaml
       - name: Crear clúster Kubernetes (kind, 3 nodos)
         if: steps.destino.outputs.nube != 'true'
         uses: helm/kind-action@v1.15.0
@@ -610,17 +631,13 @@ jobs:
           config: k8s/kind-config.yaml
       - name: Instalar kustomize
         run: bash scripts/instalar-herramientas-k8s.sh
-      # Ni kind ni EKS incluyen metrics-server (lo usa el HPA). Es idempotente: en EKS solo se actualiza
-      - name: Instalar metrics-server
-        env:
-          KIND: ${{ steps.destino.outputs.nube != 'true' }}
+      # k3s ya incluye metrics-server (lo usa el HPA)
+      - name: Instalar metrics-server (solo kind)
+        if: steps.destino.outputs.nube != 'true'
         run: |
           kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.1/components.yaml
-          # kind usa certificados autofirmados en el kubelet; en EKS no hace falta
-          if [[ "$KIND" == "true" ]]; then
-            kubectl -n kube-system patch deployment metrics-server --type=json \
-              -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
-          fi
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
           kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
       - name: Instalar o actualizar observabilidad (Prometheus, Alertmanager, Grafana, Loki, Alloy, Pushgateway)
         env:
@@ -649,19 +666,18 @@ jobs:
           VULN_HIGH: ${{ needs.build-imagen.outputs.vuln_high }}
           VULN_MEDIUM: ${{ needs.build-imagen.outputs.vuln_medium }}
         run: VERSION="$(jq -r .version package.json)" bash scripts/publicar-metricas-cicd.sh
+      # El ServiceLB de k3s publica el Service LoadBalancer en el puerto 80 de los nodos; se verifica desde internet
       - name: IP pública del servicio (nube)
         id: exponer
         if: steps.destino.outputs.nube == 'true'
         run: |
-          for _ in $(seq 1 36); do
-            IP="$(kubectl -n productos-production get svc productos-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}{.status.loadBalancer.ingress[0].hostname}')"
-            [[ -n "$IP" ]] && break
+          for _ in $(seq 1 24); do
+            curl -sf --max-time 5 "http://${NUBE_HOST}/health" > /dev/null && break
             sleep 5
           done
-          if [[ -n "$IP" ]]; then
-            echo "url=http://${IP}/health" >> "$GITHUB_OUTPUT"
-            echo "Servicio publicado en **http://${IP}** ([/health](http://${IP}/health), [/api/productos](http://${IP}/api/productos))" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          curl -sf --max-time 5 "http://${NUBE_HOST}/health"
+          echo "url=http://${NUBE_HOST}/health" >> "$GITHUB_OUTPUT"
+          echo "Servicio publicado en **http://${NUBE_HOST}** ([/health](http://${NUBE_HOST}/health), [/api/productos](http://${NUBE_HOST}/api/productos))" >> "$GITHUB_STEP_SUMMARY"
       - name: Pruebas de orquestación (balanceo, rolling update sin caída, HPA)
         run: bash scripts/pruebas-k8s.sh
       - name: Evidencia del monitoreo (targets, alertas, dashboard y logs)
@@ -705,6 +721,14 @@ jobs:
           kubectl -n productos-production describe pods | tail -80
           kubectl -n productos-production logs -l app.kubernetes.io/part-of=productos --tail 50 --prefix
           kubectl -n monitoring get pods -o wide || true
+      # Siempre se revoca la regla abierta para este runner, aunque el despliegue haya fallado
+      - name: Cerrar acceso al clúster
+        if: always() && steps.destino.outputs.nube == 'true'
+        run: |
+          [[ -n "${NUBE_SG:-}" && -n "${IP_RUNNER:-}" ]] || exit 0
+          aws ec2 revoke-security-group-ingress --group-id "$NUBE_SG" \
+            --ip-permissions "IpProtocol=tcp,FromPort=6443,ToPort=6443,IpRanges=[{CidrIp=${IP_RUNNER}/32}]" > /dev/null
+          echo "Puerto 6443 cerrado para ${IP_RUNNER}"
 
   dashboard-metricas:
     name: Dashboard de métricas CI/CD (GitHub Pages)

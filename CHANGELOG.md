@@ -7,8 +7,8 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 ## [No publicado]
 
 ### Cambiado
-- Production se despliega en **Amazon EKS** en lugar de Azure AKS. El clúster se define como código con eksctl (`infra/eks/cluster.yaml`) y se crea con `scripts/nube/crear-eks.sh`; el pipeline se autentica en AWS por **OIDC** (rol IAM restringido al environment `production` de este repositorio), sin llaves de larga duración.
-- StorageClass `gp3` cifrada y metrics-server aplicados por el pipeline, porque EKS no los incluye.
+- Production se despliega en **Kubernetes (k3s) sobre 2 instancias EC2 de AWS** en lugar de Azure AKS. El clúster se crea con `scripts/nube/crear-k3s.sh` y se opera con `operar-k3s.sh` (apagar, encender, acceso) y `eliminar-k3s.sh`. Se eligió k3s porque el plan gratuito de AWS bloquea EKS.
+- El pipeline se autentica en AWS por **OIDC** (rol IAM restringido al environment `production` de este repositorio, con permisos mínimos), sin llaves de larga duración; enciende las instancias si están apagadas y abre la API de Kubernetes solo para la IP del runner durante el despliegue.
 
 ### Eliminado
 - Scripts de Azure AKS (`crear-aks.sh`, `eliminar-aks.sh`) y el secreto `KUBE_CONFIG_NUBE`.

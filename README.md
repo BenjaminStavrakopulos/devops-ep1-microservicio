@@ -11,7 +11,7 @@ Microservicio REST para la gestión de un catálogo de productos (**Node.js + Ex
 > **Ingeniería DevOps (DOY0101)** – Trabajo realizado en **pareja** por Bastián Lazo y Benjamín Stavrakopulos.
 > - **EP1** *Tu primer pipeline de despliegue*: estrategia de ramificación, convenciones y primer pipeline ([ver sección](#evaluación-parcial-1-control-de-versiones-y-colaboración)).
 > - **EP2** *Añadiéndole complejidad a nuestro pipeline*: contenedores, pruebas, seguridad, despliegue automático y orquestación (secciones siguientes).
-> - **EP3** *Monitoreo, dashboards y cumplimiento*: Prometheus, Grafana y Loki, Kubernetes en la nube (Amazon EKS), dashboards de CI/CD, políticas OPA y compuertas que detienen el pipeline ([ver sección](#evaluación-parcial-3-observabilidad-y-cumplimiento)).
+> - **EP3** *Monitoreo, dashboards y cumplimiento*: Prometheus, Grafana y Loki, Kubernetes en la nube (k3s en AWS EC2), dashboards de CI/CD, políticas OPA y compuertas que detienen el pipeline ([ver sección](#evaluación-parcial-3-observabilidad-y-cumplimiento)).
 
 ## Contenido
 
@@ -120,7 +120,7 @@ flowchart LR
 | 14 | Políticas de cumplimiento (OPA + auditoría) | Siempre | **conftest** con 35 reglas sobre los manifiestos renderizados, el Dockerfile y los workflows (con autoverificación) + **auditoría** de 12 controles del repositorio | Bloquea |
 | 15 | Dashboard de métricas CI/CD | Tras 10 o 12 (push) | Agrega el despliegue al historial y publica el [dashboard en GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) | — |
 
-**Desde la EP3**, los jobs 10 y 12 además instalan **Prometheus, Grafana, Loki y Alertmanager** (Helm), despliegan la app con su ServiceMonitor, alertas y dashboard, y pasan por una **compuerta de SLO**: 60 s de tráfico real y verificación con Prometheus de errores < 1%, p95 < 500 ms y 100% de réplicas disponibles. Si no se cumple, **rollback automático**. El job 12 despliega en **Amazon EKS** cuando están configurados el secreto `AWS_ROLE_ARN` y las variables `AWS_REGION` y `EKS_CLUSTER`; se autentica con **OIDC**, sin llaves de AWS guardadas ([docs/NUBE.md](docs/NUBE.md)). Un workflow semanal ([`auditoria-semanal.yml`](.github/workflows/auditoria-semanal.yml)) repite la auditoría sobre `main`.
+**Desde la EP3**, los jobs 10 y 12 además instalan **Prometheus, Grafana, Loki y Alertmanager** (Helm), despliegan la app con su ServiceMonitor, alertas y dashboard, y pasan por una **compuerta de SLO**: 60 s de tráfico real y verificación con Prometheus de errores < 1%, p95 < 500 ms y 100% de réplicas disponibles. Si no se cumple, **rollback automático**. El job 12 despliega en un **clúster Kubernetes (k3s) de 2 nodos en AWS EC2** cuando están configurados los secretos `AWS_ROLE_ARN` y `KUBE_CONFIG_NUBE` y la variable `AWS_REGION`; se autentica en AWS con **OIDC**, sin llaves guardadas, y abre la API de Kubernetes solo para la IP del runner mientras dura el job ([docs/NUBE.md](docs/NUBE.md)). Un workflow semanal ([`auditoria-semanal.yml`](.github/workflows/auditoria-semanal.yml)) repite la auditoría sobre `main`.
 
 Además, **Dependabot** revisa cada semana las dependencias npm, las GitHub Actions y la imagen base de Docker, y abre PRs hacia `develop`. Las alertas de seguridad de Dependabot, el *secret scanning* y la *push protection* de GitHub están activados.
 
@@ -365,7 +365,7 @@ Objetivo: integrar **monitoreo, dashboards y políticas de cumplimiento automati
 | Apartado | Qué se implementó | Detalle |
 |----------|-------------------|---------|
 | **1. Monitoreo** (IE1) | **Prometheus** (métricas), **Loki + Grafana Alloy** (logs), **Alertmanager** (9 alertas propias), **postgres-exporter**, kube-state-metrics y node-exporter. La API expone `/metrics` (tráfico, errores, latencia, CPU, memoria, versión) y escribe **logs JSON** con `requestId` | [docs/MONITOREO.md](docs/MONITOREO.md) |
-| **2. Kubernetes en la nube** (IE2) | `production` en **Amazon EKS** (clúster definido como código en [`infra/eks`](infra/eks/cluster.yaml), overlay `nube`, LoadBalancer de AWS, discos EBS gp3 cifrados, NetworkPolicy aplicadas por el VPC CNI, acceso del pipeline por OIDC). El pipeline instala el stack de observabilidad con Helm y despliega la app **junto con** su ServiceMonitor, reglas de alerta y dashboard: todo automatizado y versionado | [docs/NUBE.md](docs/NUBE.md) |
+| **2. Kubernetes en la nube** (IE2) | `production` en **Kubernetes (k3s) sobre 2 instancias EC2 de AWS** (overlay `nube`, Service `LoadBalancer` con IP elástica, volúmenes persistentes, NetworkPolicy aplicadas por el clúster, acceso del pipeline por OIDC y puerto 6443 abierto solo durante el despliegue). El pipeline instala el stack de observabilidad con Helm y despliega la app **junto con** su ServiceMonitor, reglas de alerta y dashboard: todo automatizado y versionado | [docs/NUBE.md](docs/NUBE.md) |
 | **3. Dashboards** (IE3) | **Grafana** (tiempo real): disponibilidad, tráfico, errores, latencia, CPU/memoria por pod, HPA, logs, alertas y **métricas del pipeline** (cobertura, tiempo de despliegue, lead time, vulnerabilidades) vía Pushgateway. **GitHub Pages** (historial): cada despliegue con su tiempo, cobertura, CPU/memoria, errores y si pasó la compuerta | [Dashboard en GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) |
 | **4. Cumplimiento** (IE5) | **SonarCloud** (Quality Gate bloqueante), **branch protection** (10 checks obligatorios), **políticas OPA/conftest** (35 reglas sobre Kubernetes, Dockerfile y workflows, con autoverificación) y **auditoría propia** de 12 controles (anti-manipulación de umbrales, licencias, logs estructurados…), más una ejecución semanal programada | [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) |
 | **5. Documentación** (IE4) | Integración de cada herramienta en el pipeline y **tabla de decisiones**: qué métrica mirar, qué umbral y qué acción tomar | [docs/MONITOREO.md § decisiones](docs/MONITOREO.md#cómo-tomar-decisiones-con-las-métricas) |
@@ -380,7 +380,7 @@ flowchart LR
     o["OPA + auditoría"]
     sec["gitleaks · npm audit"]
   end
-  C --> b["Build + Trivy"] --> d["Deploy K8s<br/>(kind / EKS)"]
+  C --> b["Build + Trivy"] --> d["Deploy K8s<br/>(kind / k3s en AWS)"]
   d --> mon["Prometheus · Grafana · Loki<br/>instalados por Helm"]
   d --> slo{"Compuerta SLO<br/>errores &lt; 1% · p95 &lt; 500 ms<br/>100% réplicas · logs en Loki"}
   slo -- "no cumple" --> rb["Rollback<br/>pipeline detenido"]
@@ -409,7 +409,7 @@ flowchart LR
 | **IE1** · Logs centralizados en Loki | Misma ejecución: **1.306 líneas** de log estructurado del servicio en 10 minutos; muestra en `loki-muestra-logs.json` |
 | **IE1** · Alertas cargadas y evaluándose | 9 alertas y 4 indicadores (SLI) del servicio en Prometheus; durante la prueba de carga `ProductosHpaEnElMaximo` pasó a *pending*: la alerta reacciona |
 | **IE2** · Observabilidad desplegada de forma automatizada | Paso *Instalar observabilidad*: 6 releases de Helm. Grafana 13.3 con datasources Prometheus, Loki y Alertmanager y el dashboard `productos-service` cargado solo desde el ConfigMap (`grafana-*.json`) |
-| **IE2** · Kubernetes en la nube | Job *Deploy a production (Kubernetes en la nube)*: despliega en **Amazon EKS** cuando están configurados `AWS_ROLE_ARN`, `AWS_REGION` y `EKS_CLUSTER` (los entrega [`scripts/nube/crear-eks.sh`](scripts/nube/crear-eks.sh), ver [docs/NUBE.md](docs/NUBE.md)); sin ellos usa kind y lo advierte en el *Job Summary* |
+| **IE2** · Kubernetes en la nube | Job *Deploy a production (Kubernetes en la nube)*: despliega en el clúster **k3s de AWS** cuando están configurados `AWS_ROLE_ARN`, `KUBE_CONFIG_NUBE` y `AWS_REGION` (los entrega [`scripts/nube/crear-k3s.sh`](scripts/nube/crear-k3s.sh), ver [docs/NUBE.md](docs/NUBE.md)); sin ellos usa kind y lo advierte en el *Job Summary* |
 | **IE3** · Dashboard histórico | [GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/): tiempo de despliegue **113 s**, lead time **7,5 min**, cobertura **99,2 %**, CPU **0,028 núcleos**, memoria **53 MiB**, **0 %** de errores 5xx, **0** vulnerabilidades HIGH/CRITICAL |
 | **IE3** · Dashboard en tiempo real | Grafana `productos-service: observabilidad y CI/CD` (33 paneles); JSON exportado desde Grafana en `grafana-dashboard-productos.json` |
 | **IE5** · Políticas y auditoría en verde | Job *Políticas de cumplimiento (OPA + auditoría)*: 35 reglas, autoverificación con ejemplos inseguros y 12 controles de auditoría (artefacto **reporte-cumplimiento**) |
@@ -419,7 +419,7 @@ flowchart LR
 
 ### Decisiones técnicas EP3
 
-- **¿Por qué Prometheus + Grafana + Loki y no CloudWatch?** Son estándar en Kubernetes, gratuitos y portables: el mismo stack funciona en kind (staging, en el runner) y en EKS (production) sin cambiar nada. CloudWatch nos ataría a AWS y no podríamos probar el monitoreo en cada ejecución del pipeline.
+- **¿Por qué Prometheus + Grafana + Loki y no CloudWatch?** Son estándar en Kubernetes, gratuitos y portables: el mismo stack funciona en kind (staging, en el runner) y en k3s sobre AWS (production) sin cambiar nada. CloudWatch nos ataría a AWS y no podríamos probar el monitoreo en cada ejecución del pipeline.
 - **¿Por qué la configuración de monitoreo vive con la app?** El ServiceMonitor, las alertas y el dashboard se versionan en `k8s/base` y se despliegan con Kustomize. Un cambio de código y su monitoreo pasan por el mismo PR y la misma revisión, y la política OBS-01/02/03 impide desplegar algo que no se pueda observar.
 - **¿Por qué una compuerta de SLO después del despliegue?** Las pruebas de humo verifican que la app responde, pero no *cómo* responde bajo tráfico. La compuerta mide con Prometheus la tasa de errores, la latencia y la disponibilidad reales, y además prueba que el monitoreo funciona de punta a punta (Prometheus lee todas las réplicas, Loki recibe los logs, las reglas están cargadas).
 - **¿Por qué OPA/conftest además de Trivy config?** Trivy revisa configuraciones inseguras genéricas. OPA nos permite escribir **nuestras** reglas (observabilidad obligatoria, etiquetas de trazabilidad, PDB por Deployment, acciones de GitHub fijadas) y controles entre recursos.
@@ -538,7 +538,7 @@ Resumen (el detalle está en la [guía de buenas prácticas](docs/GUIA-BUENAS-PR
 | [docs/TRAZABILIDAD.md](docs/TRAZABILIDAD.md) | Registro del flujo GitFlow: comandos, PRs, tags y cómo rastrear cada cambio |
 | [docs/MONITOREO.md](docs/MONITOREO.md) | Prometheus, Grafana, Loki y Alertmanager: métricas, logs, dashboards, alertas, integración con el pipeline y **cómo tomar decisiones** con cada métrica |
 | [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) | Políticas OPA, auditoría, SonarCloud, branch protection y las **compuertas que detienen el pipeline** |
-| [docs/NUBE.md](docs/NUBE.md) | Despliegue de production en Amazon EKS: creación, conexión por OIDC, costos y operación |
+| [docs/NUBE.md](docs/NUBE.md) | Despliegue de production en Kubernetes (k3s) sobre AWS EC2: creación, conexión por OIDC, consumo del crédito y operación |
 | [docs/GUIA-BUENAS-PRACTICAS.md](docs/GUIA-BUENAS-PRACTICAS.md) | Naming de ramas, commits, flujos de merge, revisión, versionado, estructura de carpetas |
 | [SECURITY.md](SECURITY.md) | Política de seguridad y controles automáticos |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Pasos rápidos para contribuir |

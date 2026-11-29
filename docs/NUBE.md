@@ -1,6 +1,12 @@
-# Despliegue en la nube (Amazon EKS)
+# Despliegue en la nube (Kubernetes k3s en AWS)
 
-`production` se despliega en un clúster **Amazon Elastic Kubernetes Service (EKS)**. El clúster está definido como código ([`infra/eks/cluster.yaml`](../infra/eks/cluster.yaml)) y el pipeline entra a AWS con **OIDC**: no hay llaves de AWS guardadas en GitHub.
+`production` se despliega en un clúster **Kubernetes de 2 nodos (k3s) sobre instancias EC2 de AWS**. El pipeline entra a AWS con **OIDC** (sin llaves guardadas) y la API de Kubernetes no queda expuesta a internet: se abre solo para el runner de GitHub mientras dura el despliegue.
+
+## Por qué k3s sobre EC2 y no EKS
+
+La cuenta AWS del proyecto usa el **plan gratuito** (USD 100 de crédito, 6 meses). Ese plan bloquea Amazon EKS con una *Service Control Policy* (`AccessDeniedException ... explicit deny in a service control policy` al intentar crear el clúster). Pasar a plan de pago habilita EKS, pero expone a cobros en la tarjeta si se agota el crédito.
+
+[k3s](https://k3s.io/) es una distribución de Kubernetes **certificada por la CNCF**: la misma API, los mismos manifiestos y las mismas herramientas (kubectl, Helm, Kustomize). Sobre EC2 queda dentro del plan gratuito, que **nunca genera cobros**: al agotarse el crédito la cuenta se suspende. k3s además incluye lo que el proyecto necesita y que EKS no trae por defecto: controlador de **NetworkPolicy**, **metrics-server** (HPA), almacenamiento persistente (`local-path`) y un balanceador para Services `LoadBalancer` (**ServiceLB**).
 
 ## Arquitectura
 
@@ -8,152 +14,147 @@
 flowchart LR
   gh["GitHub Actions<br/>job deploy-production<br/>(environment production)"] -- "1. token OIDC" --> sts["AWS STS"]
   sts -- "2. credenciales temporales (1 h)<br/>rol github-actions-productos" --> gh
-  gh -- "3. kubectl / helm" --> api
-  ghcr["GHCR<br/>imagen por digest"] --> nodos
-  subgraph aws["AWS · us-east-1"]
-    api["Plano de control EKS"]
-    subgraph nodos["3 nodos t3.medium (managed node group)"]
-      prod["productos-production<br/>API x3 + PostgreSQL<br/>HPA 3–8"]
-      mon["monitoring<br/>Prometheus, Grafana,<br/>Loki, Alertmanager"]
+  gh -- "3. abre 6443 solo para su IP" --> sg
+  gh -- "4. kubectl / helm (kubeconfig)" --> srv
+  ghcr["GHCR<br/>imagen por digest"] --> srv & agt
+  subgraph aws["AWS · us-east-1 · VPC por defecto"]
+    sg["Security group productos-k3s<br/>80 abierto · 6443/22 bajo demanda"]
+    subgraph srv["EC2 m7i-flex.large · Elastic IP<br/>k3s server (plano de control + nodo)"]
+      prod1["API · PostgreSQL"]
+      mon["Prometheus, Grafana,<br/>Loki, Alertmanager"]
     end
-    lb["Elastic Load Balancer<br/>DNS público"]
-    disk["EBS gp3 cifrados<br/>PostgreSQL, Prometheus,<br/>Grafana, Loki"]
+    subgraph agt["EC2 m7i-flex.large<br/>k3s agent (nodo)"]
+      prod2["API"]
+    end
   end
-  usuario["Cliente"] --> lb --> prod
-  prod --- disk
-  mon --- disk
+  usuario["Cliente"] -- "http://IP-elástica" --> srv
 ```
 
 | Elemento | Configuración | Motivo |
 |----------|---------------|--------|
-| Plano de control | EKS administrado (versión por defecto de eksctl) | AWS opera el API server, etcd y sus actualizaciones |
-| Nodos | 3 × `t3.medium` (2 vCPU, 4 GB) en un *managed node group* | Las réplicas de la API se reparten entre nodos (`topologySpreadConstraints`) y entra el stack de monitoreo. Con el VPC CNI cada `t3.medium` admite 17 pods: 3 nodos dan margen para el HPA |
-| Red | VPC propia, subredes públicas, **sin NAT Gateway** | El NAT costaría ≈ USD 32/mes; los nodos quedan protegidos por *security groups* |
-| NetworkPolicy | VPC CNI con `enableNetworkPolicy` | El clúster aplica las NetworkPolicy del proyecto (la BD solo acepta tráfico de la API y de Prometheus) |
-| Exposición | Overlay [`k8s/overlays/nube`](../k8s/overlays/nube): Service `LoadBalancer` | DNS público para la API; Grafana y Prometheus **no** se exponen |
-| Almacenamiento | Driver EBS CSI + StorageClass [`gp3`](../infra/eks/storageclass-gp3.yaml) cifrada por defecto | PostgreSQL, Prometheus (15 días), Grafana y Loki persisten entre despliegues |
-| metrics-server | Lo instala el pipeline | EKS no lo incluye y lo necesita el HPA |
+| Nodos | 2 × `m7i-flex.large` (2 vCPU, 8 GB), Ubuntu 24.04, disco gp3 cifrado de 30 GB | Apta para el plan gratuito. Con el HPA al máximo, la app y el monitoreo piden ≈ 2,5 vCPU: un solo nodo no alcanza. Con 2 nodos las réplicas de la API se reparten (`topologySpreadConstraints`) |
+| Plano de control | k3s server en el nodo 1 | Sin costo extra (EKS cobra USD 0,10/h solo por el plano de control) |
+| IP pública | Elastic IP en el servidor | No cambia al apagar y encender, así el kubeconfig y la URL siguen siendo válidos |
+| Red | Security group: **80** abierto (API del microservicio); **6443** y **22** cerrados salvo acceso temporal | La API de Kubernetes nunca queda abierta a todo internet |
+| NetworkPolicy | Controlador incluido en k3s (kube-router) | El clúster aplica las NetworkPolicy del proyecto (la BD solo acepta tráfico de la API y de Prometheus) |
+| Exposición | Overlay [`k8s/overlays/nube`](../k8s/overlays/nube): Service `LoadBalancer` atendido por ServiceLB | La API queda en `http://<IP elástica>/`; Grafana y Prometheus **no** se exponen |
+| Almacenamiento | StorageClass `local-path` (por defecto en k3s) | PostgreSQL, Prometheus (15 días), Grafana y Loki persisten en el disco del nodo, también al apagar y encender |
+| Seguridad de la instancia | IMDSv2 obligatorio, discos cifrados, Traefik desactivado | Menos superficie de ataque |
 
-## Cómo se conecta el pipeline con AWS (OIDC)
+## Cómo se conecta el pipeline con AWS
 
 ```mermaid
 sequenceDiagram
   participant J as Job deploy-production
   participant G as GitHub (emisor OIDC)
   participant S as AWS STS
-  participant K as EKS
+  participant E as EC2
+  participant K as k3s
   J->>G: pide un token (permiso id-token: write)
-  G-->>J: JWT firmado con sub = repo:OWNER/REPO:environment:production
-  J->>S: AssumeRoleWithWebIdentity(rol github-actions-productos, JWT)
+  G-->>J: JWT con sub = repo:OWNER/REPO:environment:production
+  J->>S: AssumeRoleWithWebIdentity(rol github-actions-productos)
   S-->>J: credenciales temporales (1 h)
-  J->>K: aws eks update-kubeconfig + kubectl/helm
+  J->>E: enciende las instancias si están apagadas
+  J->>E: abre el puerto 6443 solo para la IP del runner
+  J->>K: kubectl / helm con el kubeconfig (secreto KUBE_CONFIG_NUBE)
+  J->>E: al terminar (siempre): cierra el puerto 6443
 ```
 
 | Control | Dónde | Efecto |
 |---------|-------|--------|
-| Sin llaves de larga duración | `aws-actions/configure-aws-credentials` con `role-to-assume` | No hay `AWS_ACCESS_KEY_ID` que se pueda filtrar; las credenciales vencen en 1 hora |
-| Confianza restringida | Política de confianza del rol (la crea `crear-eks.sh`) | Solo este repositorio y solo el job con `environment: production` (que corre en `main` tras todos los controles) puede asumir el rol. Un fork o una rama de feature no puede |
-| Permiso IAM mínimo | Política `describir-eks` | El rol solo puede hacer `eks:DescribeCluster` sobre este clúster |
-| Permisos en Kubernetes | *Access entry* de EKS con `AmazonEKSClusterAdminPolicy` | El pipeline instala CRDs y namespaces (Prometheus Operator, Loki), por eso administra el clúster |
+| Sin llaves de AWS de larga duración | `aws-actions/configure-aws-credentials` con `role-to-assume` | No hay `AWS_ACCESS_KEY_ID` que se pueda filtrar; las credenciales vencen en 1 hora |
+| Confianza restringida | Política de confianza del rol | Solo este repositorio y solo el job con `environment: production` (que corre en `main` tras todos los controles) puede asumir el rol. Un fork o una rama de feature no puede |
+| Permisos IAM mínimos | Política `operar-k3s` | El rol solo puede encender instancias con la etiqueta `proyecto=productos-devops` y abrir o cerrar reglas en el security group `productos-k3s`. No puede crear, borrar ni leer nada más |
+| API de Kubernetes cerrada | Paso *Conectar con el clúster* / *Cerrar acceso al clúster* | El 6443 se abre para una sola IP (`/32`) y se cierra al terminar, aunque el job falle |
+| Autenticación en Kubernetes | Certificado de cliente del kubeconfig, guardado como secreto cifrado | Aunque alguien llegue al puerto, sin el certificado no entra |
 
 ## Puesta en marcha (una sola vez)
 
-Se hace desde **AWS CloudShell** (ícono `>_` de la consola de AWS), que ya trae `aws` y `kubectl` con la sesión iniciada. El script descarga `eksctl` si falta.
+Se hace desde **AWS CloudShell** (ícono `>_` de la consola de AWS), que ya trae `aws`, `kubectl` y `ssh` con la sesión iniciada:
 
 ```bash
 git clone https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio.git
 cd devops-ep1-microservicio
-bash scripts/nube/crear-eks.sh        # 15 a 20 minutos
+bash scripts/nube/crear-k3s.sh        # 5 a 8 minutos
 ```
 
-El script ([`scripts/nube/crear-eks.sh`](../scripts/nube/crear-eks.sh)) es idempotente:
+El script ([`scripts/nube/crear-k3s.sh`](../scripts/nube/crear-k3s.sh)):
 
-1. Crea el clúster con `eksctl create cluster -f infra/eks/cluster.yaml`: VPC, nodos y complementos (VPC CNI con NetworkPolicy, CoreDNS, kube-proxy y driver EBS).
-2. Aplica la StorageClass `gp3`.
-3. Registra a GitHub como proveedor OIDC en IAM y crea el rol `github-actions-productos` con su política de confianza y su permiso mínimo.
-4. Da acceso al rol dentro del clúster (*access entry*).
-5. Muestra los valores que hay que cargar en GitHub.
+1. Crea el security group `productos-k3s` en la VPC por defecto (80 abierto; tráfico libre solo entre los nodos).
+2. Crea un par de llaves SSH (queda en `~/.ssh` de CloudShell; solo se usa para leer el kubeconfig) y una Elastic IP.
+3. Lanza el **servidor** k3s con la Elastic IP incluida en el certificado del API server, y luego el **agente**, que se une al clúster por la red privada.
+4. Descarga el kubeconfig, lo apunta a la IP pública y verifica que los 2 nodos estén `Ready`.
+5. Registra a GitHub como proveedor OIDC en IAM y crea el rol `github-actions-productos` con sus permisos mínimos.
+6. Cierra el acceso temporal de CloudShell a los puertos 22 y 6443 y muestra los valores para GitHub.
 
 Luego, en **GitHub > Settings > Secrets and variables > Actions**:
 
 | Tipo | Nombre | Valor |
 |------|--------|-------|
 | Secret | `AWS_ROLE_ARN` | `arn:aws:iam::<cuenta>:role/github-actions-productos` (lo imprime el script) |
+| Secret | `KUBE_CONFIG_NUBE` | Contenido de `~/kubeconfig-nube.b64` en CloudShell (`cat ~/kubeconfig-nube.b64`); después borrar el archivo |
 | Variable | `AWS_REGION` | `us-east-1` |
-| Variable | `EKS_CLUSTER` | `eks-productos` |
 
 Pasos opcionales recomendados:
 
 | Ajuste | Para qué |
 |--------|----------|
-| Paquete público en GHCR | Que los nodos puedan descargar la imagen cuando se recrean pods. Si no, usar el secreto `GHCR_PULL_TOKEN` (token con `read:packages`), porque el `GITHUB_TOKEN` vence al terminar el job |
+| Paquete público en GHCR | Que los nodos puedan descargar la imagen cuando se recrean pods (por ejemplo, al encender las instancias). Si no, usar el secreto `GHCR_PULL_TOKEN` (token con `read:packages`), porque el `GITHUB_TOKEN` vence al terminar el job |
 | `GRAFANA_ADMIN_PASSWORD` | Contraseña fija de Grafana (si no, se genera una aleatoria y queda en el Secret `grafana-admin`) |
 | `AUDIT_TOKEN` | Token con permiso *Administration: read* para que la auditoría verifique la protección de ramas (AUD-12) |
 
 ## Qué hace el pipeline en cada push a `main`
 
-1. **Seleccionar el clúster de destino**: si están `AWS_ROLE_ARN`, `AWS_REGION` y `EKS_CLUSTER`, usa EKS y el overlay `nube`; si no, crea un clúster kind efímero y lo indica con un *warning*. Así el pipeline sigue siendo verificable aunque el clúster se elimine para ahorrar crédito.
-2. **Autenticar por OIDC** y obtener el kubeconfig (`aws eks update-kubeconfig`).
-3. **Preparar el clúster**: StorageClass `gp3` y metrics-server (idempotente).
-4. **Instalar o actualizar la observabilidad** con el perfil `nube` (discos persistentes).
-5. **Desplegar** la imagen publicada en GHCR **por digest**, con rollback automático si falla el rollout o el humo.
-6. **Compuerta de SLO** con Prometheus y Loki (rollback si no se cumple).
-7. **Publicar métricas del pipeline** en el Pushgateway: en EKS se acumulan y Grafana muestra el historial de despliegues.
-8. **DNS público del balanceador**: se publica en el *Job Summary* y como URL del environment `production`.
-9. **Pruebas de orquestación**: balanceo, rolling update sin caída y HPA, sobre infraestructura real.
+1. **Seleccionar el clúster de destino**: si están `AWS_ROLE_ARN`, `KUBE_CONFIG_NUBE` y `AWS_REGION`, usa el clúster de AWS y el overlay `nube`; si no, crea un clúster kind efímero y lo indica con un *warning*. Así el pipeline sigue siendo verificable aunque el clúster se elimine.
+2. **Autenticar por OIDC**, encender las instancias si están apagadas y abrir el 6443 para la IP del runner.
+3. **Instalar o actualizar la observabilidad** con el perfil `nube` (discos persistentes).
+4. **Desplegar** la imagen publicada en GHCR **por digest**, con rollback automático si falla el rollout o el humo.
+5. **Compuerta de SLO** con Prometheus y Loki (rollback si no se cumple).
+6. **Publicar métricas del pipeline** en el Pushgateway: en el clúster persistente se acumulan y Grafana muestra el historial de despliegues.
+7. **Verificar la URL pública** (`http://<IP elástica>/health` desde internet) y publicarla en el *Job Summary* y como URL del environment `production`.
+8. **Pruebas de orquestación**: balanceo, rolling update sin caída y HPA, sobre infraestructura real.
+9. **Cerrar el acceso** al puerto 6443 (siempre, aunque algo falle).
 
 ## Operación
 
-Desde CloudShell (o desde un equipo con AWS CLI y `kubectl`):
+Desde CloudShell, en la carpeta del repositorio ([`scripts/nube/operar-k3s.sh`](../scripts/nube/operar-k3s.sh)):
 
 ```bash
-aws eks update-kubeconfig --name eks-productos --region us-east-1
-
-kubectl get nodes -o wide
+bash scripts/nube/operar-k3s.sh estado     # instancias, IP pública y nodos
+bash scripts/nube/operar-k3s.sh acceso     # abre 22/6443 para tu IP y deja kubectl listo
 kubectl -n productos-production get deploy,pods,svc,hpa,pvc
 kubectl -n productos-production rollout history deployment/productos-api
-kubectl -n productos-production get svc productos-api     # EXTERNAL-IP = DNS del balanceador
+bash scripts/nube/operar-k3s.sh cerrar     # revoca el acceso
 ```
 
-Grafana no se expone a internet. Para verlo desde un equipo propio (con AWS CLI configurado):
+Grafana no se expone a internet. Para verlo desde un equipo propio: copiar el kubeconfig, ejecutar `operar-k3s.sh acceso` desde ese equipo (abre el puerto para su IP) y luego:
 
 ```bash
 kubectl -n monitoring port-forward svc/grafana 3001:80    # http://localhost:3001
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
 ```
 
-## Costos y cómo detenerlos
+## Consumo del crédito y cómo detenerlo
 
-| Recurso | Costo aproximado (us-east-1) |
-|---------|------------------------------|
-| Plano de control EKS | USD 0,10 / hora |
-| 3 × t3.medium | ≈ USD 0,125 / hora en total |
-| Elastic Load Balancer | ≈ USD 0,025 / hora |
-| IPs públicas de los nodos | ≈ USD 0,015 / hora |
-| Discos EBS (≈ 80 GB entre nodos y PVC) | ≈ USD 7 / mes |
-| **Total encendido** | **≈ USD 0,27 / hora (≈ USD 6,5 por día)** |
+| Recurso | Consumo aproximado (us-east-1) |
+|---------|--------------------------------|
+| 2 × m7i-flex.large encendidas | ≈ USD 0,19 / hora |
+| IPs públicas (Elastic IP + IP del agente) | ≈ USD 0,01 / hora |
+| Discos gp3 (2 × 30 GB) | ≈ USD 4,8 / mes (también apagado) |
+| **Encendido** | **≈ USD 0,20 / hora (≈ USD 4,8 por día)** |
+| **Apagado** | **≈ USD 0,30 por día** (discos + Elastic IP) |
 
-Con el crédito del plan gratuito de AWS (USD 100) alcanza para varios días de pruebas, pero **no** para dejarlo encendido un mes. Opciones:
+El plan gratuito descuenta todo del crédito de USD 100 y **no cobra a la tarjeta**. Para que el crédito dure, apagar las instancias cuando no se usan. El pipeline las enciende solo en el siguiente push a `main`:
 
 ```bash
-# Apagar solo los nodos (queda el plano de control: ≈ USD 0,10/h). El pipeline fallará hasta volver a encenderlos
-eksctl scale nodegroup --cluster eks-productos --region us-east-1 --name nodos --nodes 0
-eksctl scale nodegroup --cluster eks-productos --region us-east-1 --name nodos --nodes 3
+bash scripts/nube/operar-k3s.sh apagar
+bash scripts/nube/operar-k3s.sh encender
 
-# Eliminar todo (clúster, balanceador, discos y rol de GitHub). Después borrar en GitHub
-# AWS_ROLE_ARN, AWS_REGION y EKS_CLUSTER: el pipeline vuelve a usar kind
-bash scripts/nube/eliminar-eks.sh
+# Eliminar todo (instancias, discos, Elastic IP, security group, llaves y rol de GitHub).
+# Después borrar en GitHub AWS_ROLE_ARN, KUBE_CONFIG_NUBE y AWS_REGION: el pipeline vuelve a usar kind
+bash scripts/nube/eliminar-k3s.sh
 ```
 
-`eliminar-eks.sh` borra primero los namespaces para que Kubernetes elimine el balanceador y los discos EBS de los PVC (si se borra solo el clúster, quedarían cobrando fuera de él) y al final busca discos huérfanos con la etiqueta `proyecto=productos-devops`.
+## Migrar a un Kubernetes administrado
 
-> Recomendado: crear una alerta de presupuesto en **Billing > Budgets** (por ejemplo, USD 20) para recibir un correo antes de consumir el crédito.
-
-## Otros proveedores
-
-El overlay `nube` y los scripts de despliegue son los mismos para cualquier Kubernetes administrado; solo cambia cómo se obtiene el kubeconfig en el paso *Conectar con el clúster*:
-
-| Proveedor | Crear clúster | Autenticación recomendada desde GitHub Actions |
-|-----------|---------------|------------------------------------------------|
-| Google GKE | `gcloud container clusters create-auto productos --region southamerica-west1` | Workload Identity Federation (`google-github-actions/auth`) |
-| Azure AKS | `az aks create -g rg-productos -n aks-productos --tier free` | Identidad federada (`azure/login` con OIDC) |
+El overlay `nube`, los scripts de despliegue y el stack de observabilidad no dependen de k3s. Para usar EKS (cuenta de pago), GKE o AKS solo cambia el paso *Conectar con el clúster* del job: obtener el kubeconfig con la CLI del proveedor (`aws eks update-kubeconfig`, `gcloud container clusters get-credentials`, `az aks get-credentials`) y, en EKS, instalar metrics-server y una StorageClass por defecto, que no vienen incluidos.

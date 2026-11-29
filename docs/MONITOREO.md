@@ -59,7 +59,7 @@ flowchart LR
 | **Pushgateway** | 3.11.2 | Recibe las métricas que genera el pipeline (no son de un proceso de larga duración) |
 | **postgres-exporter** | v0.21.1 | Sidecar que expone las métricas de PostgreSQL |
 
-Todo es **software libre y se ejecuta dentro del clúster**: no depende de un proveedor de nube específico (funciona igual en kind, AKS, GKE o EKS) ni tiene costo de licencias.
+Todo es **software libre y se ejecuta dentro del clúster**: no depende de un proveedor de nube específico (funciona igual en kind, k3s, EKS, GKE o AKS) ni tiene costo de licencias.
 
 ## Los tres pilares: métricas, logs y trazabilidad
 
@@ -230,7 +230,7 @@ Las alertas con la etiqueta `servicio="productos-service"` llegan al receptor `p
 ### En el clúster de la nube (production)
 
 ```bash
-# Requiere AWS CLI con acceso a la cuenta: aws eks update-kubeconfig --name eks-productos --region us-east-1
+# Requiere acceso al clúster: bash scripts/nube/operar-k3s.sh acceso (ver docs/NUBE.md)
 # Grafana (usuario admin; contraseña en el Secret grafana-admin)
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
 kubectl -n monitoring port-forward svc/grafana 3001:80          # http://localhost:3001 → Dashboards → productos-service
