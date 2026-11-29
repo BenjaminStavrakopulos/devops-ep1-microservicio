@@ -4,14 +4,14 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
-## [No publicado]
+## [1.4.0] - 2026-11-28
 
 ### Cambiado
-- Production se despliega en **Kubernetes (k3s) sobre 2 instancias EC2 de AWS** en lugar de Azure AKS. El clúster se crea con `scripts/nube/crear-k3s.sh` y se opera con `operar-k3s.sh` (apagar, encender, acceso) y `eliminar-k3s.sh`. Se eligió k3s porque el plan gratuito de AWS bloquea EKS.
-- El pipeline se autentica en AWS por **OIDC** (rol IAM restringido al environment `production` de este repositorio, con permisos mínimos), sin llaves de larga duración; enciende las instancias si están apagadas y abre la API de Kubernetes solo para la IP del runner durante el despliegue.
+- Production se despliega en **Kubernetes (k3s) sobre 2 instancias EC2 de AWS** en lugar de Azure AKS. El clúster se crea con `scripts/nube/crear-k3s.sh` y se opera con `operar-k3s.sh` (apagar, encender, acceso) y `eliminar-k3s.sh`. Se eligió k3s porque el plan gratuito de AWS bloquea EKS (#48).
+- El pipeline se autentica en AWS por **OIDC** (rol IAM restringido al environment `production` de este repositorio, con permisos mínimos), sin llaves de larga duración; enciende las instancias si están apagadas y abre la API de Kubernetes solo para la IP del runner durante el despliegue (#48).
 
 ### Eliminado
-- Scripts de Azure AKS (`crear-aks.sh`, `eliminar-aks.sh`) y el secreto `KUBE_CONFIG_NUBE`.
+- Scripts de Azure AKS (`crear-aks.sh`, `eliminar-aks.sh`) y la variable `NUBE_PROVEEDOR`.
 
 ## [1.3.1] - 2026-11-28
 
