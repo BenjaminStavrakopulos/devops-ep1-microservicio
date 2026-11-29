@@ -4,6 +4,11 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.4.3] - 2026-11-29
+
+### Documentación
+- Reflexión personal de la EP3 de Bastián Lazo en *Conclusiones y reflexión personal* (#56).
+
 ## [1.4.2] - 2026-11-28
 
 ### Documentación
