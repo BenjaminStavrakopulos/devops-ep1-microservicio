@@ -98,7 +98,7 @@ flowchart LR
   smoke --> e2e["PR: e2e Docker Compose<br/>PostgreSQL + escalado"]
   smoke --> stg["develop: deploy staging<br/>Kubernetes (kind)"]
   iac --> stg
-  smoke --> ghcr["main: publicar en GHCR"] --> prod["deploy production<br/>Kubernetes (kind) por digest"]
+  smoke --> ghcr["main: publicar en GHCR"] --> prod["deploy production<br/>k3s en AWS EC2 por digest"]
   iac --> ghcr
 ```
 
@@ -115,7 +115,7 @@ flowchart LR
 | 9 | Prueba e2e de la orquestación | PR | Stack Docker Compose (Nginx + API x3 + PostgreSQL), pruebas de humo, escalado a 5 réplicas | Bloquea el PR |
 | 10 | Deploy a staging (Kubernetes) | Push a `develop` o manual | Clúster kind de 3 nodos, rollout, smoke test, **rollback automático**, pruebas de balanceo, rolling update sin caída y HPA | Rollback |
 | 11 | Publicar imagen en GHCR | Push a `main` | Publica **la misma imagen probada** (sin reconstruirla) con tags versión, `sha-*` y `latest` | — |
-| 12 | Deploy a production (Kubernetes) | Tras 11 | Igual que staging, descargando la imagen desde GHCR **por digest** | Rollback |
+| 12 | Deploy a production (Kubernetes en la nube) | Tras 11 | En el clúster **k3s de AWS EC2** (overlay `nube`): mismo flujo que staging, con la imagen descargada desde GHCR **por digest** y verificación de la URL pública | Rollback |
 | 13 | Alerta de seguridad | Si falla 3, 4, 5, 7, 8 o 14 en `develop`/`main` | Abre o actualiza un **issue** con la etiqueta `seguridad` | — |
 | 14 | Políticas de cumplimiento (OPA + auditoría) | Siempre | **conftest** con 35 reglas sobre los manifiestos renderizados, el Dockerfile y los workflows (con autoverificación) + **auditoría** de 12 controles del repositorio | Bloquea |
 | 15 | Dashboard de métricas CI/CD | Tras 10 o 12 (push) | Agrega el despliegue al historial y publica el [dashboard en GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) | — |
@@ -134,9 +134,9 @@ Detalle de cada etapa y su rol en CI/CD: [docs/CI-CD.md](docs/CI-CD.md).
 |--------|---------|------------------|
 | PR hacia `develop`/`main` | Runner efímero | Stack Docker Compose para la prueba e2e (no persiste) |
 | Push a `develop` | **staging**: Kubernetes, namespace `productos-staging` | Imagen recién construida (tag = commit) |
-| Push a `main` | **production**: Kubernetes, namespace `productos-production` | Imagen publicada en GHCR, referenciada por digest |
+| Push a `main` | **production**: Kubernetes (k3s) en AWS EC2, namespace `productos-production` | Imagen publicada en GHCR, referenciada por digest |
 
-Los clústeres son **kind** (Kubernetes en Docker) creados dentro del runner de GitHub Actions: un entorno cloud simulado, efímero y reproducible. Los despliegues quedan registrados en los *environments* `staging` y `production` del repositorio.
+**staging** corre en un clúster **kind** (Kubernetes en Docker) creado dentro del runner de GitHub Actions: efímero y reproducible. **production** corre en un clúster **Kubernetes (k3s) de 2 nodos en AWS EC2**, persistente ([docs/NUBE.md](docs/NUBE.md)); si no está configurado el secreto `KUBE_CONFIG_NUBE`, el job usa kind y lo advierte. Los despliegues quedan registrados en los *environments* `staging` y `production` del repositorio.
 
 ## Contenedores
 
@@ -161,7 +161,7 @@ Dos niveles, cada uno con su propósito (detalle en [docs/ORQUESTACION.md](docs/
 
 ### Kubernetes: staging y production
 
-Manifiestos en [`k8s/`](k8s) con **Kustomize** (`base/` + `overlays/staging` y `overlays/production`):
+Manifiestos en [`k8s/`](k8s) con **Kustomize** (`base/` + `overlays/staging`, `overlays/production` y `overlays/nube`, que es production con un Service `LoadBalancer` para el clúster de AWS):
 
 | Recurso | Configuración |
 |---------|---------------|
@@ -217,7 +217,7 @@ La prueba de que los bloqueos funcionan está en el [PR #19](https://github.com/
    - **Unitarias** (`tests/unit/`): validación (valores límite, tipos inválidos), filtros y ordenamiento, repositorio en memoria, repositorio PostgreSQL (contra una base emulada con `pg-mem`) y reintentos.
    - **Integración** (`tests/integration/`): toda la API por HTTP, readiness, apagado, cabeceras de seguridad, límite de tamaño y errores 500 sin filtrar detalles.
    - **Casos críticos**, incluida la regresión del hotfix v1.0.1 (eliminar un id inexistente borraba datos).
-   - **Umbral de cobertura** que bloquea el pipeline: **≥90% de líneas, ≥85% de ramas, ≥90% de funciones** (actual: ~98.8% de líneas, ~98% de ramas).
+   - **Umbral de cobertura** que bloquea el pipeline: **≥90% de líneas, ≥85% de ramas, ≥90% de funciones** (actual: ~99,2% de líneas, ~97,9% de ramas).
    - Se ejecutan en **Node 22 y 24**; los reportes JUnit y LCOV quedan como artefactos.
 2. **Análisis estático.** ESLint (0 errores) y **SonarCloud con Quality Gate**.
 3. **Pruebas del artefacto real.** La imagen se prueba como contenedor endurecido; el stack completo con PostgreSQL real se prueba en cada PR (e2e Compose); en Kubernetes se verifican el balanceo, un **rolling update con tráfico continuo y 0 peticiones fallidas**, y el autoescalado.
@@ -297,7 +297,7 @@ El HPA apunta al 70% de CPU sobre `requests.cpu`: por debajo de ese umbral el si
 
 ### ¿Por qué umbral de cobertura 90/85/90?
 
-100% de cobertura es irreal y empuja a escribir tests triviales solo para cumplir la métrica. Con 90% de líneas, 85% de ramas y 90% de funciones cubrimos rutas críticas, casos límite y ramas de error sin volvernos dogmáticos. La cobertura real del proyecto está cerca del 98.8% de líneas, así que el umbral no ahoga al equipo, pero sí bloquea regresiones.
+100% de cobertura es irreal y empuja a escribir tests triviales solo para cumplir la métrica. Con 90% de líneas, 85% de ramas y 90% de funciones cubrimos rutas críticas, casos límite y ramas de error sin volvernos dogmáticos. La cobertura real del proyecto está cerca del 99% de líneas, así que el umbral no ahoga al equipo, pero sí bloquea regresiones.
 
 ### ¿Por qué publicar la MISMA imagen probada y desplegar por digest?
 
@@ -427,7 +427,7 @@ flowchart LR
 - **¿Por qué OPA/conftest además de Trivy config?** Trivy revisa configuraciones inseguras genéricas. OPA nos permite escribir **nuestras** reglas (observabilidad obligatoria, etiquetas de trazabilidad, PDB por Deployment, acciones de GitHub fijadas) y controles entre recursos.
 - **¿Por qué una auditoría que vigila los propios controles?** La forma más fácil de "pasar" un pipeline es bajar un umbral o agregar `continue-on-error`. AUD-03/04/05 convierten eso en un fallo visible que también requiere PR.
 - **¿Por qué el historial del dashboard en GitHub Pages?** Los clústeres de staging son efímeros. Pages conserva el historial de cada despliegue sin servidores adicionales y sin generar commits, porque el historial se reconstruye desde el sitio publicado.
-- **¿Por qué el pipeline cae en kind si no hay clúster en la nube?** Para que `main` siga siendo verificable aunque se apague el clúster para no gastar el crédito. El *warning* lo deja explícito en cada ejecución.
+- **¿Por qué el pipeline cae en kind si no hay clúster en la nube?** Para que `main` siga siendo verificable aunque se elimine el clúster para no gastar el crédito: sin el secreto `KUBE_CONFIG_NUBE` el job usa kind y el *warning* lo deja explícito en cada ejecución. Si el secreto existe pero las instancias están apagadas, el job falla con un mensaje que indica encenderlas, en vez de desplegar en otro lado sin avisar.
 
 ## Evaluación Parcial 1: control de versiones y colaboración
 
@@ -510,6 +510,11 @@ El proyecto usa **Versionado Semántico** (`MAJOR.MINOR.PATCH`). Cada integraci�
 | [v1.1.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.1.0) | MINOR | `release/1.1.0` ([#13](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/13)) | Escaneo de secretos en el pipeline y documentación de credenciales |
 | [v1.2.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.2.0) | MINOR | `release/1.2.0` ([#23](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/23)) | **EP2**: PostgreSQL, pruebas con umbral de cobertura, seguridad en el pipeline, Docker Compose y Kubernetes |
 | [v1.2.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.2.1) | PATCH | `release/1.2.1` | Mantenimiento: ESLint 10 y agrupación en Dependabot |
+| [v1.3.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.3.0) | MINOR | `release/1.3.0` ([#43](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/43)) | **EP3**: métricas, logs y alertas (Prometheus, Grafana, Loki), compuerta de SLO, dashboards de CI/CD y políticas de cumplimiento (OPA + auditoría) |
+| [v1.3.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.3.1) | PATCH | `hotfix/digest-imagen-ghcr` ([#45](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/45)) | Corrección: digest de la imagen publicada en GHCR |
+| [v1.4.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.0) | MINOR | `release/1.4.0` ([#49](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/49)) | **EP3**: production en Kubernetes (k3s) sobre AWS EC2 |
+| [v1.4.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.1) | PATCH | `hotfix/1.4.1` ([#51](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/51)) | Corrección: el pipeline se conecta a AWS solo con el kubeconfig (el plan gratuito bloquea EC2 desde OIDC) |
+| [v1.4.2](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.2) | PATCH | `release/1.4.2` | Documentación: evidencia del despliegue en AWS y README actualizado |
 
 ```bash
 git tag -l -n1                     # tags con su mensaje
@@ -578,11 +583,11 @@ Esas secciones las escribimos nosotros, sin apoyo de IA, como exige la pauta.
 
 Todo lo que pasó por apoyo de IA lo revisamos, probamos y validamos antes de integrarlo. Nada entró al repositorio sin pasar por un PR y por los checks obligatorios. La evidencia está en el repo:
 
-- **68 ejecuciones del pipeline** con resultados verificables.
+- **Más de 100 ejecuciones del pipeline** con resultados verificables.
 - **PR #19 bloqueado** por una dependencia vulnerable (CVE-2021-23337), mostrando que los controles funcionan.
 - **PR #22** con los 12 checks en verde.
-- **93 pruebas automatizadas** con ~98.8% de cobertura de líneas.
-- **Branch protection** en `main` y `develop`: rechaza push directo y exige PR con 9 checks obligatorios.
+- **113 pruebas automatizadas** con ~99% de cobertura de líneas.
+- **Branch protection** en `main` y `develop`: rechaza push directo y exige PR con 10 checks obligatorios.
 - **Hotfix v1.0.1** corregido en producción sin arrastrar trabajo de `develop`.
 
 Ambos asumimos la autoría del proyecto y respondemos por su funcionamiento y por entender cada decisión técnica.
