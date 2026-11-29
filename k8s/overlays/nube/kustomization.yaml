@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Production en un clúster Kubernetes administrado en la nube (AKS, GKE o EKS).
+# Production en el clúster Kubernetes de la nube (k3s en AWS EC2; sirve igual para EKS, GKE o AKS).
 # Es el mismo overlay de production; solo cambia cómo se expone la API: un balanceador de carga
 # del proveedor (IP pública) en lugar de un Service interno.
 resources:

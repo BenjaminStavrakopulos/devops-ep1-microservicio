@@ -1,5 +1,5 @@
-# Ajustes extra para el clúster persistente en la nube (AKS / GKE / EKS):
-# las métricas y los dashboards sobreviven a reinicios de pods gracias a discos administrados.
+# Ajustes extra para el clúster persistente en la nube (k3s en AWS EC2, o cualquier Kubernetes administrado):
+# las métricas y los dashboards sobreviven a reinicios de pods y de nodos gracias a volúmenes persistentes.
 prometheus:
   prometheusSpec:
     retention: 15d
