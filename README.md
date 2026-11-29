@@ -568,6 +568,7 @@ El microservicio base (`productos-service`) lo desarrollamos durante la Evaluaci
 |------------|-------------|------------------|
 | EP1 | Claude Code (Anthropic, Claude Opus 5.5), octubre 2026 | Correcciones puntuales en el código base del microservicio, ajustes al workflow inicial de GitHub Actions, al Dockerfile, y redacción descriptiva de documentación técnica. |
 | EP2 | Claude Code (Anthropic, Claude Opus 5.5), octubre 2026 | Apoyo en la corrección de errores puntuales del pipeline y de la configuración de Kubernetes, ajustes en las pruebas y en el Dockerfile, y redacción descriptiva de la documentación técnica (README, CI-CD, ORQUESTACION). |
+| EP3 | Claude Code (Anthropic, Claude Opus 5.5), noviembre 2026 | Apoyo en el despliegue de production en AWS: scripts para crear y operar el clúster k3s en EC2, ajustes del job de despliegue y diagnóstico de los bloqueos del plan gratuito de AWS (EKS y llamadas a EC2 desde OIDC). También en la redacción descriptiva de la documentación (NUBE.md, README, CI-CD y CHANGELOG) y en la preparación de las releases 1.4.x. |
 
 ### Qué hicimos sin IA
 
