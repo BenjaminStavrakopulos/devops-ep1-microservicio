@@ -4,6 +4,12 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.4.2] - 2026-11-28
+
+### Documentación
+- Evidencia del primer despliegue de production en AWS en el README (IE2): clúster k3s de 2 nodos, compuerta de SLO, rolling update sin errores y URL pública (#53).
+- README y CI-CD.md actualizados: production en AWS en el diagrama y la tabla de jobs, overlay `nube`, tabla de versiones hasta la 1.4.2 y cifras actuales de pruebas, cobertura y checks.
+
 ## [1.4.1] - 2026-11-28
 
 ### Corregido
