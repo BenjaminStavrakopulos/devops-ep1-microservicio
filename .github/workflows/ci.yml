@@ -4,8 +4,8 @@
 #                          -> imagen + Trivy -> e2e Compose
 #   push -> develop      : controles -> imagen + Trivy -> staging en Kubernetes (kind) con Prometheus, Grafana y Loki
 #                          -> compuerta de SLO (rollback si no se cumple) -> dashboard de métricas en GitHub Pages
-#   push -> main         : controles -> imagen + Trivy -> GHCR -> production en Kubernetes en la nube (k3s en AWS vía
-#                          OIDC si está configurado AWS_ROLE_ARN; si no, kind) -> compuerta de SLO -> dashboard
+#   push -> main         : controles -> imagen + Trivy -> GHCR -> production en Kubernetes en la nube (k3s en AWS
+#                          si está configurado KUBE_CONFIG_NUBE; si no, kind) -> compuerta de SLO -> dashboard
 #   Si falla un control de seguridad en develop/main se abre un issue "seguridad" (alerta).
 name: CI/CD
 
@@ -556,71 +556,49 @@ jobs:
     permissions:
       contents: read
       packages: read
-      id-token: write   # token OIDC para asumir el rol de AWS sin llaves de larga duración
     env:
       # Se despliega por digest: la referencia es inmutable y apunta exactamente a la imagen probada
       IMAGE: ${{ needs.publicar-imagen.outputs.imagen }}
       OVERLAY: production
     steps:
       - uses: actions/checkout@v5
-      # Con los secretos AWS_ROLE_ARN y KUBE_CONFIG_NUBE y la variable AWS_REGION (los entrega scripts/nube/crear-k3s.sh)
-      # se despliega en el clúster k3s de AWS; sin ellos, en un clúster efímero kind para que el pipeline siga siendo verificable.
+      # Con el secreto KUBE_CONFIG_NUBE (lo entrega scripts/nube/crear-k3s.sh) se despliega en el clúster k3s de AWS;
+      # sin él, en un clúster efímero kind para que el pipeline siga siendo verificable.
+      # El pipeline no usa la API de AWS: el plan gratuito bloquea con una SCP las llamadas a EC2 desde roles
+      # federados (OIDC). Solo habla con Kubernetes, autenticado con el certificado de cliente del kubeconfig.
       - name: Seleccionar el clúster de destino
         id: destino
         env:
-          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
           KUBE_CONFIG_NUBE: ${{ secrets.KUBE_CONFIG_NUBE }}
         run: |
-          if [[ -n "$AWS_ROLE_ARN" && -n "$AWS_REGION" && -n "$KUBE_CONFIG_NUBE" ]]; then
+          if [[ -n "$KUBE_CONFIG_NUBE" ]]; then
             {
               echo "KUSTOMIZE_OVERLAY=nube"
               echo "PERFIL_MONITOREO=nube"
             } >> "$GITHUB_ENV"
             echo "nube=true" >> "$GITHUB_OUTPUT"
-            echo "### Destino: Kubernetes (k3s) en AWS EC2 · ${AWS_REGION}, clúster persistente de 2 nodos" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Destino: Kubernetes (k3s) en AWS EC2, clúster persistente de 2 nodos" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "nube=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No están configurados AWS_ROLE_ARN / KUBE_CONFIG_NUBE / AWS_REGION: production se despliega en un clúster efímero (kind). Ver docs/NUBE.md"
-            echo "### Destino: clúster efímero kind (configurar AWS_ROLE_ARN, KUBE_CONFIG_NUBE y AWS_REGION para usar AWS)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::No está configurado KUBE_CONFIG_NUBE: production se despliega en un clúster efímero (kind). Ver docs/NUBE.md"
+            echo "### Destino: clúster efímero kind (configurar KUBE_CONFIG_NUBE para usar AWS)" >> "$GITHUB_STEP_SUMMARY"
           fi
-      # OIDC: GitHub emite un token firmado para este job y AWS lo cambia por credenciales temporales (1 h)
-      # del rol, que solo acepta este repositorio desde el environment production
-      - name: Autenticar en AWS (OIDC, sin llaves)
-        if: steps.destino.outputs.nube == 'true'
-        uses: aws-actions/configure-aws-credentials@v5
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-          role-session-name: github-${{ github.run_id }}
-      # La API de Kubernetes (6443) está cerrada a internet: se abre solo para la IP de este runner
-      # y se vuelve a cerrar al final del job (paso "Cerrar acceso al clúster")
       - name: Conectar con el clúster k3s en AWS
         if: steps.destino.outputs.nube == 'true'
         env:
           KUBE_CONFIG_NUBE: ${{ secrets.KUBE_CONFIG_NUBE }}
         run: |
-          SG="$(aws ec2 describe-security-groups --filters Name=group-name,Values=productos-k3s --query 'SecurityGroups[0].GroupId' --output text)"
-          echo "NUBE_SG=$SG" >> "$GITHUB_ENV"
-          # Encender las instancias si se apagaron para ahorrar crédito
-          APAGADAS="$(aws ec2 describe-instances --filters Name=tag:proyecto,Values=productos-devops Name=instance-state-name,Values=stopped,stopping \
-            --query 'Reservations[].Instances[].InstanceId' --output text)"
-          if [[ -n "$APAGADAS" ]]; then
-            echo "::notice::Encendiendo las instancias del clúster: $APAGADAS"
-            aws ec2 wait instance-stopped --instance-ids $APAGADAS
-            aws ec2 start-instances --instance-ids $APAGADAS > /dev/null
-            aws ec2 wait instance-running --instance-ids $APAGADAS
-          fi
-          IP_RUNNER="$(curl -sf https://checkip.amazonaws.com | tr -d '[:space:]')"
-          echo "IP_RUNNER=$IP_RUNNER" >> "$GITHUB_ENV"
-          aws ec2 authorize-security-group-ingress --group-id "$SG" --ip-permissions \
-            "IpProtocol=tcp,FromPort=6443,ToPort=6443,IpRanges=[{CidrIp=${IP_RUNNER}/32,Description=github-actions-${GITHUB_RUN_ID}}]" > /dev/null
           mkdir -p ~/.kube
           echo "$KUBE_CONFIG_NUBE" | base64 -d > ~/.kube/config
           chmod 600 ~/.kube/config
           # IP pública del clúster (Elastic IP), tomada del kubeconfig
-          echo "NUBE_HOST=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' | sed -E 's#https://([^:]+):.*#\1#')" >> "$GITHUB_ENV"
-          for _ in $(seq 1 30); do kubectl get nodes > /dev/null 2>&1 && break; sleep 10; done
+          NUBE_HOST="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' | sed -E 's#https://([^:]+):.*#\1#')"
+          echo "NUBE_HOST=$NUBE_HOST" >> "$GITHUB_ENV"
+          for _ in $(seq 1 12); do kubectl get nodes > /dev/null 2>&1 && break; sleep 10; done
+          if ! kubectl get nodes > /dev/null 2>&1; then
+            echo "::error::No se pudo conectar con el clúster en ${NUBE_HOST}:6443. ¿Están encendidas las instancias? En CloudShell: bash scripts/nube/operar-k3s.sh encender"
+            exit 1
+          fi
           kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl get nodes -o wide
       - name: Crear clúster Kubernetes (kind, 3 nodos)
@@ -721,14 +699,6 @@ jobs:
           kubectl -n productos-production describe pods | tail -80
           kubectl -n productos-production logs -l app.kubernetes.io/part-of=productos --tail 50 --prefix
           kubectl -n monitoring get pods -o wide || true
-      # Siempre se revoca la regla abierta para este runner, aunque el despliegue haya fallado
-      - name: Cerrar acceso al clúster
-        if: always() && steps.destino.outputs.nube == 'true'
-        run: |
-          [[ -n "${NUBE_SG:-}" && -n "${IP_RUNNER:-}" ]] || exit 0
-          aws ec2 revoke-security-group-ingress --group-id "$NUBE_SG" \
-            --ip-permissions "IpProtocol=tcp,FromPort=6443,ToPort=6443,IpRanges=[{CidrIp=${IP_RUNNER}/32}]" > /dev/null
-          echo "Puerto 6443 cerrado para ${IP_RUNNER}"
 
   dashboard-metricas:
     name: Dashboard de métricas CI/CD (GitHub Pages)

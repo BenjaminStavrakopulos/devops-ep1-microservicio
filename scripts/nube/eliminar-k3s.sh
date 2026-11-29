@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Elimina el clúster k3s y todos sus recursos en AWS (instancias, discos, Elastic IP, security group,
-# par de llaves y rol de GitHub). Después hay que borrar en GitHub los secretos AWS_ROLE_ARN y
-# KUBE_CONFIG_NUBE y la variable AWS_REGION: el pipeline vuelve a desplegar production en kind.
+# par de llaves y, si existe, el rol de GitHub de la v1.4.0). Después hay que borrar en GitHub el secreto
+# KUBE_CONFIG_NUBE: el pipeline vuelve a desplegar production en kind.
 #
 # Uso (AWS CloudShell, en la carpeta del repositorio): bash scripts/nube/eliminar-k3s.sh
 set -euo pipefail
@@ -48,4 +48,4 @@ if aws iam get-role --role-name "$ROL_GITHUB" > /dev/null 2>&1; then
 fi
 rm -f "$HOME/.kube/config" "$HOME/kubeconfig-nube.b64"
 
-echo "Listo. Borrar en GitHub: secretos AWS_ROLE_ARN y KUBE_CONFIG_NUBE, y variable AWS_REGION."
+echo "Listo. Borrar en GitHub el secreto KUBE_CONFIG_NUBE (y AWS_ROLE_ARN / AWS_REGION si quedaron de la v1.4.0)."

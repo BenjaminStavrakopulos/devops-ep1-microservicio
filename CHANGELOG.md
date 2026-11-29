@@ -4,6 +4,12 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.4.1] - 2026-11-28
+
+### Corregido
+- El despliegue de production en AWS fallaba: el plan gratuito de AWS bloquea con una *Service Control Policy* las llamadas a EC2 desde el rol que asume el pipeline por OIDC. El job ahora se conecta solo con el kubeconfig (`KUBE_CONFIG_NUBE`, certificado de cliente) y ya no usa la API de AWS; el puerto 6443 queda abierto, protegido por TLS y el certificado.
+- `crear-k3s.sh` ya no crea el rol IAM de GitHub ni pide `AWS_ROLE_ARN` / `AWS_REGION`; las instancias deben estar encendidas antes de desplegar (`operar-k3s.sh encender`).
+
 ## [1.4.0] - 2026-11-28
 
 ### Cambiado
