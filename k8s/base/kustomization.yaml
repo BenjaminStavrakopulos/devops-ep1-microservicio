@@ -37,4 +37,4 @@ labels:
 images:
   - name: productos-service
     newName: productos-service
-    newTag: local
+    newTag: latest
