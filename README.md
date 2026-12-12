@@ -540,7 +540,8 @@ El proyecto usa **Versionado Semántico** (`MAJOR.MINOR.PATCH`). Cada integraci�
 | [v1.4.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.1) | PATCH | `hotfix/1.4.1` ([#51](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/51)) | Corrección: el pipeline se conecta a AWS solo con el kubeconfig (el plan gratuito bloquea EC2 desde OIDC) |
 | [v1.4.2](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.2) | PATCH | `release/1.4.2` | Documentación: evidencia del despliegue en AWS y README actualizado |
 | [v1.4.3](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.3) | PATCH | `release/1.4.3` | Documentación: reflexión personal de la EP3 |
-| [v1.5.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.0) | MINOR | `release/1.5.0` | **EFT**: malla de servicios Istio, AWS CloudWatch, pruebas dentro del contenedor y publicación en Docker Hub |
+| [v1.5.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.0) | MINOR | `release/1.5.0` ([#66](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/66)) | **EFT**: malla de servicios Istio, AWS CloudWatch, pruebas dentro del contenedor y publicación en Docker Hub |
+| [v1.5.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.1) | PATCH | `release/1.5.1` | Documentación: evidencias de la EFT en el README |
 
 ```bash
 git tag -l -n1                     # tags con su mensaje
