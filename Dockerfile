@@ -9,6 +9,21 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev --ignore-scripts
 
+# ---- Etapa de pruebas (solo CI): docker build --target test ----
+# Corre las pruebas unitarias y de integración dentro de un contenedor con la misma imagen base
+# que producción. No forma parte de la imagen final: el runtime solo copia src/ y node_modules de producción.
+FROM ${NODE_IMAGE} AS test
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --ignore-scripts
+COPY src ./src
+COPY tests ./tests
+# Sin red en CI: se desactiva el aviso de actualizaciones de npm
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+USER node
+CMD ["npm", "run", "test:coverage"]
+
 # ---- Etapa 2: imagen final mínima ----
 FROM ${NODE_IMAGE} AS runtime
 

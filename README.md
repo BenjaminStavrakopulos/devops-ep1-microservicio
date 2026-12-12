@@ -92,13 +92,13 @@ flowchart LR
     tests --> sonar
   end
   subgraph IMG["Imagen"]
-    build["Build Docker<br/>labels OCI"] --> trivy["Trivy<br/>vulnerabilidades + SBOM"] --> smoke["Smoke test<br/>contenedor endurecido"]
+    ctest["Pruebas dentro<br/>del contenedor"] --> build["Build Docker<br/>labels OCI"] --> trivy["Trivy<br/>vulnerabilidades + SBOM"] --> smoke["Smoke test<br/>contenedor endurecido"]
   end
   sonar & secretos & deps --> build
   smoke --> e2e["PR: e2e Docker Compose<br/>PostgreSQL + escalado"]
   smoke --> stg["develop: deploy staging<br/>Kubernetes (kind)"]
   iac --> stg
-  smoke --> ghcr["main: publicar en GHCR"] --> prod["deploy production<br/>k3s en AWS EC2 por digest"]
+  smoke --> ghcr["main: publicar en GHCR<br/>y Docker Hub"] --> prod["deploy production<br/>k3s en AWS EC2 por digest"]
   iac --> ghcr
 ```
 
@@ -111,10 +111,10 @@ flowchart LR
 | 5 | Auditoría de dependencias | Siempre | `npm audit --audit-level=high` y verificación de firmas | Bloquea |
 | 6 | Revisión de dependencias del PR | PR | Detecta dependencias nuevas con vulnerabilidades *high* y comenta en el PR | Bloquea el PR |
 | 7 | Validación de manifiestos e IaC | Siempre | `kustomize build`, `kubeconform -strict` y `trivy config` sobre Kubernetes y Dockerfile | Bloquea |
-| 8 | Build de imagen Docker y smoke test | Siempre (si 2–5 pasan) | Build con labels OCI, **Trivy** (SARIF a *Security*, bloqueo HIGH/CRITICAL), **SBOM**, contenedor endurecido y pruebas de humo | Bloquea el despliegue |
+| 8 | Build de imagen Docker y smoke test | Siempre (si 2–5 pasan) | **Pruebas unitarias e integración dentro de un contenedor** (etapa `test` del Dockerfile, sin red), build con labels OCI, **Trivy** (SARIF a *Security*, bloqueo HIGH/CRITICAL), **SBOM**, contenedor endurecido y pruebas de humo | Bloquea el despliegue |
 | 9 | Prueba e2e de la orquestación | PR | Stack Docker Compose (Nginx + API x3 + PostgreSQL), pruebas de humo, escalado a 5 réplicas | Bloquea el PR |
 | 10 | Deploy a staging (Kubernetes) | Push a `develop` o manual | Clúster kind de 3 nodos, rollout, smoke test, **rollback automático**, pruebas de balanceo, rolling update sin caída y HPA | Rollback |
-| 11 | Publicar imagen en GHCR | Push a `main` | Publica **la misma imagen probada** (sin reconstruirla) con tags versión, `sha-*` y `latest` | — |
+| 11 | Publicar imagen en GHCR y Docker Hub | Push a `main` | Publica **la misma imagen probada** (sin reconstruirla) con tags versión, `sha-*` y `latest` en GHCR y, si están los secretos `DOCKERHUB_*`, también en **Docker Hub** | — |
 | 12 | Deploy a production (Kubernetes en la nube) | Tras 11 | En el clúster **k3s de AWS EC2** (overlay `nube`): mismo flujo que staging, con la imagen descargada desde GHCR **por digest** y verificación de la URL pública | Rollback |
 | 13 | Alerta de seguridad | Si falla 3, 4, 5, 7, 8 o 14 en `develop`/`main` | Abre o actualiza un **issue** con la etiqueta `seguridad` | — |
 | 14 | Políticas de cumplimiento (OPA + auditoría) | Siempre | **conftest** con 35 reglas sobre los manifiestos renderizados, el Dockerfile y los workflows (con autoverificación) + **auditoría** de 12 controles del repositorio | Bloquea |
