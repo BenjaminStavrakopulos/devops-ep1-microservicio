@@ -515,6 +515,8 @@ El proyecto usa **Versionado Semántico** (`MAJOR.MINOR.PATCH`). Cada integraci�
 | [v1.4.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.0) | MINOR | `release/1.4.0` ([#49](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/49)) | **EP3**: production en Kubernetes (k3s) sobre AWS EC2 |
 | [v1.4.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.1) | PATCH | `hotfix/1.4.1` ([#51](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/51)) | Corrección: el pipeline se conecta a AWS solo con el kubeconfig (el plan gratuito bloquea EC2 desde OIDC) |
 | [v1.4.2](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.2) | PATCH | `release/1.4.2` | Documentación: evidencia del despliegue en AWS y README actualizado |
+| [v1.4.3](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.3) | PATCH | `release/1.4.3` | Documentación: reflexión personal de la EP3 |
+| [v1.5.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.0) | MINOR | `release/1.5.0` | **EFT**: malla de servicios Istio, AWS CloudWatch, pruebas dentro del contenedor y publicación en Docker Hub |
 
 ```bash
 git tag -l -n1                     # tags con su mensaje
@@ -570,13 +572,14 @@ El microservicio base (`productos-service`) lo desarrollamos durante la Evaluaci
 | EP1 | Claude Code (Anthropic, Claude Opus 5.5), octubre 2026 | Correcciones puntuales en el código base del microservicio, ajustes al workflow inicial de GitHub Actions, al Dockerfile, y redacción descriptiva de documentación técnica. |
 | EP2 | Claude Code (Anthropic, Claude Opus 5.5), octubre 2026 | Apoyo en la corrección de errores puntuales del pipeline y de la configuración de Kubernetes, ajustes en las pruebas y en el Dockerfile, y redacción descriptiva de la documentación técnica (README, CI-CD, ORQUESTACION). |
 | EP3 | Claude Code (Anthropic, Claude Opus 5.5), noviembre 2026 | Apoyo en el despliegue de production en AWS: scripts para crear y operar el clúster k3s en EC2, ajustes del job de despliegue y diagnóstico de los bloqueos del plan gratuito de AWS (EKS y llamadas a EC2 desde OIDC). También en la redacción descriptiva de la documentación (NUBE.md, README, CI-CD y CHANGELOG) y en la preparación de las releases 1.4.x. |
+| EFT | Claude Code (Anthropic, Claude Opus 5.5), diciembre 2026 | Apoyo en la etapa `test` del Dockerfile y la publicación en Docker Hub, el script de AWS CloudWatch, la configuración de Istio (instalación con Helm, manifiestos de la malla, dashboard y reglas OPA), el diagnóstico de los fallos de staging al incorporar Istio, y la redacción descriptiva de la documentación (ISTIO.md, NUBE.md, MONITOREO.md, CI-CD, README y CHANGELOG) y de la release 1.5.0. |
 
 ### Qué hicimos sin IA
 
 - El **diseño del pipeline** y su orden de jobs.
 - Las **decisiones técnicas** de la sección *Decisiones técnicas*.
 - La **elección de GitFlow** y su justificación.
-- Las **conclusiones y reflexiones personales** de cada integrante (EP1 y EP2).
+- Las **conclusiones y reflexiones personales** de cada integrante (EP1, EP2 y EP3).
 - La **implementación de cada cambio**: escritura de manifiestos, scripts, tests, workflow, PRs, resolución de conflictos y merges.
 
 Esas secciones las escribimos nosotros, sin apoyo de IA, como exige la pauta.
@@ -649,6 +652,12 @@ Mi aporte al trabajo en pareja estuvo principalmente en la implementación del d
 Algo que me pareció bastante interesante fue poder visualizar las métricas de la aplicación en tiempo real, como el consumo de recursos, los tiempos de respuesta y la disponibilidad de las réplicas. También le encontré bastante sentido a incorporar validaciones en base a estas métricas, ya que un despliegue exitoso no significa necesariamente que la aplicación esté funcionando de la manera esperada.
 
 Haciendo una comparación con la primera evaluación, considero que el proyecto evolucionó bastante y que a medida que fuimos incorporando nuevas herramientas pude conectar diversos conceptos vistos en clases. Esta experiencia también me permitió identificar varias cosas que pasaba por alto en mis proyectos anteriores. Me quedo principalmente con la importancia de mantener un flujo de trabajo automatizado, seguro y que permita detectar problemas de manera temprana, algo que espero aplicar en mis futuros proyectos.
+
+#### Reflexión de Benjamín Stavrakopulos
+
+Durante este trabajo fui aprendiendo varias cosas que al principio no tenía tan claras, especialmente sobre cómo se relacionan las distintas herramientas que fuimos incorporando al proyecto. A medida que avanzábamos en las evaluaciones, el trabajo se fue haciendo más complejo y tuvimos que ir resolviendo distintos problemas, lo que me ayudó a entender mejor cómo funciona todo en la práctica.
+
+Una de las cosas que más me costó fue el despliegue en AWS, principalmente por las conexiones con la nube y las limitaciones que nos encontramos al utilizar los 100 dólares de créditos gratuitos que ofrece la plataforma al crear una cuenta. Esto nos obligó a buscar alternativas y ajustar algunas cosas para lograr que el despliegue funcionara correctamente, lo que también fue una parte importante de mi aprendizaje.
 
 ## Autores
 
