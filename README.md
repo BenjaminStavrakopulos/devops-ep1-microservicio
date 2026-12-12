@@ -12,6 +12,7 @@ Microservicio REST para la gestión de un catálogo de productos (**Node.js + Ex
 > - **EP1** *Tu primer pipeline de despliegue*: estrategia de ramificación, convenciones y primer pipeline ([ver sección](#evaluación-parcial-1-control-de-versiones-y-colaboración)).
 > - **EP2** *Añadiéndole complejidad a nuestro pipeline*: contenedores, pruebas, seguridad, despliegue automático y orquestación (secciones siguientes).
 > - **EP3** *Monitoreo, dashboards y cumplimiento*: Prometheus, Grafana y Loki, Kubernetes en la nube (k3s en AWS EC2), dashboards de CI/CD, políticas OPA y compuertas que detienen el pipeline ([ver sección](#evaluación-parcial-3-observabilidad-y-cumplimiento)).
+> - **EFT** *Evaluación Final Transversal*: malla de servicios Istio en staging y production, pruebas dentro de un contenedor y versión 1.5.0 desplegada en AWS ([ver sección](#evaluación-final-transversal-malla-de-servicios-y-versión-150)).
 
 ## Contenido
 
@@ -26,6 +27,7 @@ Microservicio REST para la gestión de un catálogo de productos (**Node.js + Ex
 - [Evidencias](#evidencias)
 - [Decisiones técnicas](#decisiones-técnicas)
 - [API](#api)
+- [Evaluación Final Transversal: malla de servicios y versión 1.5.0](#evaluación-final-transversal-malla-de-servicios-y-versión-150)
 - [Evaluación Parcial 3: observabilidad y cumplimiento](#evaluación-parcial-3-observabilidad-y-cumplimiento)
 - [Evaluación Parcial 1: control de versiones y colaboración](#evaluación-parcial-1-control-de-versiones-y-colaboración)
 - [Documentación](#documentación)
@@ -358,6 +360,28 @@ Ejemplo de producto:
 
 ---
 
+## Evaluación Final Transversal: malla de servicios y versión 1.5.0
+
+| Qué se implementó | Detalle |
+|-------------------|---------|
+| **Malla de servicios Istio 1.32.1** en staging y production: mTLS entre pods, mTLS obligatorio hacia PostgreSQL con autorización por identidad, balanceo, reintentos, timeouts, *circuit breaker*, métricas de red de Envoy en Prometheus, log de acceso en Loki y dashboard `productos-istio` en Grafana. La compuerta de SLO verifica que la malla funcione | [docs/ISTIO.md](docs/ISTIO.md) |
+| **Pruebas dentro de un contenedor**: etapa `test` del Dockerfile que el job *Build de imagen* construye y ejecuta sin red antes de construir la imagen final | [docs/CI-CD.md](docs/CI-CD.md) |
+| **Políticas de la malla**: reglas OPA MESH-01 a MESH-03 (inyección de sidecar en los namespaces y mTLS estricto para la base de datos), con lo que el total llega a 38 reglas | [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) |
+
+### Evidencias EFT
+
+| Qué se demuestra | Evidencia |
+|------------------|-----------|
+| Pruebas dentro del contenedor | [Ejecución 48920823085](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/actions/runs/48920823085/job/150459685293) (push a `main`, v1.5.0), job *Build de imagen*: `docker build --target test` y `docker run --network none` con **113 pruebas, 23 suites, 0 fallidas** |
+| Istio instalado en el clúster de AWS | [Misma ejecución](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/actions/runs/48920823085/job/150460066506), job *Deploy a production*: releases de Helm `istio-base`, `istio-cni` e `istiod` 1.32.1 desplegadas en el clúster k3s de 2 nodos sobre EC2 (Kubernetes v1.37.2+k3s1) |
+| Tráfico cifrado dentro de la malla | Compuerta de SLO: **10 peticiones/s** pasando por la malla, **100 %** con mTLS y **3 conexiones** mTLS hacia PostgreSQL |
+| Despliegue de la 1.5.0 con la compuerta de SLO cumplida | Disponibilidad **100 %**, **0 %** de errores, p95 **4,8 ms**, 3/3 réplicas leídas por Prometheus, **3.538 líneas** de log en Loki y **17 pruebas de humo** OK |
+| Orquestación con la malla activa | Balanceo entre las 3 réplicas (17 / 13 / 10 peticiones). Rolling update con tráfico continuo: **7.558 peticiones y 0 errores**. HPA: con la CPU al 77 % (objetivo 70 %) escaló de 3 a 4 réplicas |
+| API pública | `http://77.112.93.197/health` responde `{"status":"ok","version":"1.5.0","almacenamiento":"postgres"}` (disponible mientras las instancias están encendidas) |
+| Release | [v1.5.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.0) integrada en `main` por [#66](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/66) y de vuelta en `develop` por [#67](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/67) |
+
+---
+
 ## Evaluación Parcial 3: observabilidad y cumplimiento
 
 Objetivo: integrar **monitoreo, dashboards y políticas de cumplimiento automatizadas** en el pipeline CI/CD, con trazabilidad completa desde el desarrollo hasta producción.
@@ -516,7 +540,8 @@ El proyecto usa **Versionado Semántico** (`MAJOR.MINOR.PATCH`). Cada integraci�
 | [v1.4.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.1) | PATCH | `hotfix/1.4.1` ([#51](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/51)) | Corrección: el pipeline se conecta a AWS solo con el kubeconfig (el plan gratuito bloquea EC2 desde OIDC) |
 | [v1.4.2](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.2) | PATCH | `release/1.4.2` | Documentación: evidencia del despliegue en AWS y README actualizado |
 | [v1.4.3](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.3) | PATCH | `release/1.4.3` | Documentación: reflexión personal de la EP3 |
-| [v1.5.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.0) | MINOR | `release/1.5.0` | **EFT**: malla de servicios Istio, AWS CloudWatch, pruebas dentro del contenedor y publicación en Docker Hub |
+| [v1.5.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.0) | MINOR | `release/1.5.0` ([#66](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/66)) | **EFT**: malla de servicios Istio, AWS CloudWatch, pruebas dentro del contenedor y publicación en Docker Hub |
+| [v1.5.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.1) | PATCH | `release/1.5.1` | Documentación: evidencias de la EFT en el README |
 
 ```bash
 git tag -l -n1                     # tags con su mensaje
