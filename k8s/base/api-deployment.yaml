@@ -22,6 +22,7 @@ spec:
       labels:
         app.kubernetes.io/name: productos-api
         app.kubernetes.io/component: api
+        sidecar.istio.io/inject: "true"   # forma parte de la malla de Istio (ver istio.yaml)
     spec:
       serviceAccountName: productos-api
       automountServiceAccountToken: false

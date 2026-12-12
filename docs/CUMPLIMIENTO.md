@@ -55,6 +55,9 @@ Se evalúan sobre los manifiestos **renderizados** de staging, production y nube
 | **OBS-01** | Cada Deployment/StatefulSet con un **ServiceMonitor** | Observabilidad obligatoria |
 | **OBS-02** | El despliegue incluye **reglas de alerta** (PrometheusRule) | Observabilidad obligatoria |
 | **OBS-03** | El despliegue incluye un **dashboard de Grafana** versionado | Observabilidad obligatoria |
+| **MESH-01** | Namespaces con `istio-injection=enabled` | Malla de servicios: mTLS y métricas de red |
+| **MESH-02** | Ninguna carga se excluye de la malla (`sidecar.istio.io/inject: "false"`) | Sin tráfico fuera del control de la malla |
+| **MESH-03** | Con base de datos (StatefulSet), un `PeerAuthentication` en modo **STRICT** | Cifrado y autenticación obligatorios hacia los datos |
 | OPS-07 (advertencia) | Contenedores sin límite de CPU | No bloquea |
 
 ### Dockerfile ([`policies/dockerfile/dockerfile.rego`](../policies/dockerfile/dockerfile.rego))

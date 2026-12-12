@@ -4,6 +4,7 @@
 #  3. PostgreSQL solo acepta conexiones desde los pods de la API.
 #  4. Prometheus (namespace "monitoring") puede leer las métricas del exporter de PostgreSQL.
 #     Las métricas de la API (/metrics) están en el mismo puerto 3000, ya permitido en la regla 2.
+#  5. Prometheus puede leer las métricas de los sidecars de Istio (Envoy, puerto 15090) de todos los pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -60,4 +61,20 @@ spec:
               kubernetes.io/metadata.name: monitoring
       ports:
         - port: 9187
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-metricas-istio-desde-monitoreo
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 15090
           protocol: TCP

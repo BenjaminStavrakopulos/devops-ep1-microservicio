@@ -197,6 +197,29 @@ deny contains msg if {
 	msg := sprintf("[OPS-06] %s: no tiene un PodDisruptionBudget (los mantenimientos del nodo podrían bajar todas las réplicas)", [nombre(doc)])
 }
 
+# --- Malla de servicios (Istio): mTLS y métricas de red para todo lo que se despliega ---
+
+deny contains msg if {
+	some doc in documentos
+	doc.kind == "Namespace"
+	not doc.metadata.labels["istio-injection"] == "enabled"
+	msg := sprintf("[MESH-01] Namespace/%s: debe tener istio-injection=enabled (los pods entran a la malla de servicios)", [doc.metadata.name])
+}
+
+deny contains msg if {
+	some doc in documentos
+	doc.kind in cargas
+	object.get(object.get(object.get(doc.spec.template, "metadata", {}), "labels", {}), "sidecar.istio.io/inject", "") == "false"
+	msg := sprintf("[MESH-02] %s: no se permite excluir la carga de la malla (sidecar.istio.io/inject: \"false\")", [nombre(doc)])
+}
+
+deny contains msg if {
+	some doc in documentos
+	doc.kind == "StatefulSet"
+	not count([p | some p in documentos; p.kind == "PeerAuthentication"; p.spec.mtls.mode == "STRICT"]) > 0
+	msg := sprintf("[MESH-03] %s: el despliegue debe exigir mTLS (PeerAuthentication STRICT) hacia los datos", [nombre(doc)])
+}
+
 # Advertencias: no detienen el pipeline pero quedan en el reporte
 warn contains msg if {
 	some doc in documentos

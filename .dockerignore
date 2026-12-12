@@ -1,6 +1,6 @@
 node_modules
 coverage
-tests
+# tests/ entra al contexto solo para la etapa "test"; la imagen final copia únicamente src/
 docs
 scripts
 nginx

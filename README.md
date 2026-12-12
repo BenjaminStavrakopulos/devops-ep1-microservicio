@@ -6,7 +6,7 @@
 
 Microservicio REST para la gestión de un catálogo de productos (**Node.js + Express + PostgreSQL**), contenerizado con **Docker**, orquestado con **Kubernetes** y **Docker Compose**, y con un pipeline **CI/CD en GitHub Actions** que automatiza todo su ciclo de vida: pruebas, análisis de seguridad, políticas de cumplimiento, construcción de la imagen, despliegue y verificación con **Prometheus, Grafana y Loki**.
 
-[Dashboard de despliegues (GitHub Pages)](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) · [Monitoreo](docs/MONITOREO.md) · [Cumplimiento](docs/CUMPLIMIENTO.md) · [Nube](docs/NUBE.md)
+[Dashboard de despliegues (GitHub Pages)](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) · [Monitoreo](docs/MONITOREO.md) · [Malla Istio](docs/ISTIO.md) · [Cumplimiento](docs/CUMPLIMIENTO.md) · [Nube](docs/NUBE.md)
 
 > **Ingeniería DevOps (DOY0101)** – Trabajo realizado en **pareja** por Bastián Lazo y Benjamín Stavrakopulos.
 > - **EP1** *Tu primer pipeline de despliegue*: estrategia de ramificación, convenciones y primer pipeline ([ver sección](#evaluación-parcial-1-control-de-versiones-y-colaboración)).
@@ -92,13 +92,13 @@ flowchart LR
     tests --> sonar
   end
   subgraph IMG["Imagen"]
-    build["Build Docker<br/>labels OCI"] --> trivy["Trivy<br/>vulnerabilidades + SBOM"] --> smoke["Smoke test<br/>contenedor endurecido"]
+    ctest["Pruebas dentro<br/>del contenedor"] --> build["Build Docker<br/>labels OCI"] --> trivy["Trivy<br/>vulnerabilidades + SBOM"] --> smoke["Smoke test<br/>contenedor endurecido"]
   end
   sonar & secretos & deps --> build
   smoke --> e2e["PR: e2e Docker Compose<br/>PostgreSQL + escalado"]
   smoke --> stg["develop: deploy staging<br/>Kubernetes (kind)"]
   iac --> stg
-  smoke --> ghcr["main: publicar en GHCR"] --> prod["deploy production<br/>k3s en AWS EC2 por digest"]
+  smoke --> ghcr["main: publicar en GHCR<br/>y Docker Hub"] --> prod["deploy production<br/>k3s en AWS EC2 por digest"]
   iac --> ghcr
 ```
 
@@ -111,16 +111,16 @@ flowchart LR
 | 5 | Auditoría de dependencias | Siempre | `npm audit --audit-level=high` y verificación de firmas | Bloquea |
 | 6 | Revisión de dependencias del PR | PR | Detecta dependencias nuevas con vulnerabilidades *high* y comenta en el PR | Bloquea el PR |
 | 7 | Validación de manifiestos e IaC | Siempre | `kustomize build`, `kubeconform -strict` y `trivy config` sobre Kubernetes y Dockerfile | Bloquea |
-| 8 | Build de imagen Docker y smoke test | Siempre (si 2–5 pasan) | Build con labels OCI, **Trivy** (SARIF a *Security*, bloqueo HIGH/CRITICAL), **SBOM**, contenedor endurecido y pruebas de humo | Bloquea el despliegue |
+| 8 | Build de imagen Docker y smoke test | Siempre (si 2–5 pasan) | **Pruebas unitarias e integración dentro de un contenedor** (etapa `test` del Dockerfile, sin red), build con labels OCI, **Trivy** (SARIF a *Security*, bloqueo HIGH/CRITICAL), **SBOM**, contenedor endurecido y pruebas de humo | Bloquea el despliegue |
 | 9 | Prueba e2e de la orquestación | PR | Stack Docker Compose (Nginx + API x3 + PostgreSQL), pruebas de humo, escalado a 5 réplicas | Bloquea el PR |
 | 10 | Deploy a staging (Kubernetes) | Push a `develop` o manual | Clúster kind de 3 nodos, rollout, smoke test, **rollback automático**, pruebas de balanceo, rolling update sin caída y HPA | Rollback |
-| 11 | Publicar imagen en GHCR | Push a `main` | Publica **la misma imagen probada** (sin reconstruirla) con tags versión, `sha-*` y `latest` | — |
+| 11 | Publicar imagen en GHCR y Docker Hub | Push a `main` | Publica **la misma imagen probada** (sin reconstruirla) con tags versión, `sha-*` y `latest` en GHCR y, si están los secretos `DOCKERHUB_*`, también en **Docker Hub** | — |
 | 12 | Deploy a production (Kubernetes en la nube) | Tras 11 | En el clúster **k3s de AWS EC2** (overlay `nube`): mismo flujo que staging, con la imagen descargada desde GHCR **por digest** y verificación de la URL pública | Rollback |
 | 13 | Alerta de seguridad | Si falla 3, 4, 5, 7, 8 o 14 en `develop`/`main` | Abre o actualiza un **issue** con la etiqueta `seguridad` | — |
-| 14 | Políticas de cumplimiento (OPA + auditoría) | Siempre | **conftest** con 35 reglas sobre los manifiestos renderizados, el Dockerfile y los workflows (con autoverificación) + **auditoría** de 12 controles del repositorio | Bloquea |
+| 14 | Políticas de cumplimiento (OPA + auditoría) | Siempre | **conftest** con 38 reglas sobre los manifiestos renderizados, el Dockerfile y los workflows (con autoverificación) + **auditoría** de 12 controles del repositorio | Bloquea |
 | 15 | Dashboard de métricas CI/CD | Tras 10 o 12 (push) | Agrega el despliegue al historial y publica el [dashboard en GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) | — |
 
-**Desde la EP3**, los jobs 10 y 12 además instalan **Prometheus, Grafana, Loki y Alertmanager** (Helm), despliegan la app con su ServiceMonitor, alertas y dashboard, y pasan por una **compuerta de SLO**: 60 s de tráfico real y verificación con Prometheus de errores < 1%, p95 < 500 ms y 100% de réplicas disponibles. Si no se cumple, **rollback automático**. El job 12 despliega en un **clúster Kubernetes (k3s) de 2 nodos en AWS EC2** cuando está configurado el secreto `KUBE_CONFIG_NUBE` (kubeconfig con certificado de cliente) ([docs/NUBE.md](docs/NUBE.md)). Un workflow semanal ([`auditoria-semanal.yml`](.github/workflows/auditoria-semanal.yml)) repite la auditoría sobre `main`.
+**Desde la EP3**, los jobs 10 y 12 además instalan **Prometheus, Grafana, Loki y Alertmanager** (Helm), despliegan la app con su ServiceMonitor, alertas y dashboard, y pasan por una **compuerta de SLO**: 60 s de tráfico real y verificación con Prometheus de errores < 1%, p95 < 500 ms y 100% de réplicas disponibles. Si no se cumple, **rollback automático**. Ambos jobs instalan además la **malla de servicios Istio** (mTLS entre pods, mTLS obligatorio hacia PostgreSQL, reintentos, timeouts, *circuit breaker* y métricas de red de Envoy), y la compuerta verifica que funcione ([docs/ISTIO.md](docs/ISTIO.md)). El job 12 despliega en un **clúster Kubernetes (k3s) de 2 nodos en AWS EC2** cuando está configurado el secreto `KUBE_CONFIG_NUBE` (kubeconfig con certificado de cliente) ([docs/NUBE.md](docs/NUBE.md)). Un workflow semanal ([`auditoria-semanal.yml`](.github/workflows/auditoria-semanal.yml)) repite la auditoría sobre `main`.
 
 Además, **Dependabot** revisa cada semana las dependencias npm, las GitHub Actions y la imagen base de Docker, y abre PRs hacia `develop`. Las alertas de seguridad de Dependabot, el *secret scanning* y la *push protection* de GitHub están activados.
 
@@ -367,7 +367,7 @@ Objetivo: integrar **monitoreo, dashboards y políticas de cumplimiento automati
 | **1. Monitoreo** (IE1) | **Prometheus** (métricas), **Loki + Grafana Alloy** (logs), **Alertmanager** (9 alertas propias), **postgres-exporter**, kube-state-metrics y node-exporter. La API expone `/metrics` (tráfico, errores, latencia, CPU, memoria, versión) y escribe **logs JSON** con `requestId` | [docs/MONITOREO.md](docs/MONITOREO.md) |
 | **2. Kubernetes en la nube** (IE2) | `production` en **Kubernetes (k3s) sobre 2 instancias EC2 de AWS** (overlay `nube`, Service `LoadBalancer` con IP elástica, volúmenes persistentes, NetworkPolicy aplicadas por el clúster y acceso del pipeline con certificado de cliente). El pipeline instala el stack de observabilidad con Helm y despliega la app **junto con** su ServiceMonitor, reglas de alerta y dashboard: todo automatizado y versionado | [docs/NUBE.md](docs/NUBE.md) |
 | **3. Dashboards** (IE3) | **Grafana** (tiempo real): disponibilidad, tráfico, errores, latencia, CPU/memoria por pod, HPA, logs, alertas y **métricas del pipeline** (cobertura, tiempo de despliegue, lead time, vulnerabilidades) vía Pushgateway. **GitHub Pages** (historial): cada despliegue con su tiempo, cobertura, CPU/memoria, errores y si pasó la compuerta | [Dashboard en GitHub Pages](https://benjaminstavrakopulos.github.io/devops-ep1-microservicio/) |
-| **4. Cumplimiento** (IE5) | **SonarCloud** (Quality Gate bloqueante), **branch protection** (10 checks obligatorios), **políticas OPA/conftest** (35 reglas sobre Kubernetes, Dockerfile y workflows, con autoverificación) y **auditoría propia** de 12 controles (anti-manipulación de umbrales, licencias, logs estructurados…), más una ejecución semanal programada | [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) |
+| **4. Cumplimiento** (IE5) | **SonarCloud** (Quality Gate bloqueante), **branch protection** (10 checks obligatorios), **políticas OPA/conftest** (38 reglas sobre Kubernetes, Dockerfile y workflows, con autoverificación) y **auditoría propia** de 12 controles (anti-manipulación de umbrales, licencias, logs estructurados…), más una ejecución semanal programada | [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) |
 | **5. Documentación** (IE4) | Integración de cada herramienta en el pipeline y **tabla de decisiones**: qué métrica mirar, qué umbral y qué acción tomar | [docs/MONITOREO.md § decisiones](docs/MONITOREO.md#cómo-tomar-decisiones-con-las-métricas) |
 | **6. El pipeline se detiene** (IE6) | Cuatro compuertas: PR → código/configuración → imagen → **ejecución (SLO medido por Prometheus con rollback automático)**. PR de demostración con fallas críticas de seguridad y calidad: bloqueado, sin build ni despliegue | [Evidencias EP3](#evidencias-ep3) |
 
@@ -421,7 +421,7 @@ flowchart LR
 
 ### Decisiones técnicas EP3
 
-- **¿Por qué Prometheus + Grafana + Loki y no CloudWatch?** Son estándar en Kubernetes, gratuitos y portables: el mismo stack funciona en kind (staging, en el runner) y en k3s sobre AWS (production) sin cambiar nada. CloudWatch nos ataría a AWS y no podríamos probar el monitoreo en cada ejecución del pipeline.
+- **¿Prometheus + Grafana + Loki o CloudWatch?** Usamos los dos, para cosas distintas. Prometheus, Grafana y Loki son estándar en Kubernetes, gratuitos y portables: el mismo stack funciona en kind (staging, en el runner) y en k3s sobre AWS (production), y el pipeline lo consulta en la compuerta de SLO. **AWS CloudWatch** observa los nodos EC2 de production desde fuera del clúster (CPU, memoria, disco, status checks), recibe una copia de los logs de la API y tiene alarmas y un dashboard propios ([docs/NUBE.md](docs/NUBE.md#monitoreo-con-aws-cloudwatch)).
 - **¿Por qué la configuración de monitoreo vive con la app?** El ServiceMonitor, las alertas y el dashboard se versionan en `k8s/base` y se despliegan con Kustomize. Un cambio de código y su monitoreo pasan por el mismo PR y la misma revisión, y la política OBS-01/02/03 impide desplegar algo que no se pueda observar.
 - **¿Por qué una compuerta de SLO después del despliegue?** Las pruebas de humo verifican que la app responde, pero no *cómo* responde bajo tráfico. La compuerta mide con Prometheus la tasa de errores, la latencia y la disponibilidad reales, y además prueba que el monitoreo funciona de punta a punta (Prometheus lee todas las réplicas, Loki recibe los logs, las reglas están cargadas).
 - **¿Por qué OPA/conftest además de Trivy config?** Trivy revisa configuraciones inseguras genéricas. OPA nos permite escribir **nuestras** reglas (observabilidad obligatoria, etiquetas de trazabilidad, PDB por Deployment, acciones de GitHub fijadas) y controles entre recursos.
@@ -515,6 +515,8 @@ El proyecto usa **Versionado Semántico** (`MAJOR.MINOR.PATCH`). Cada integraci�
 | [v1.4.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.0) | MINOR | `release/1.4.0` ([#49](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/49)) | **EP3**: production en Kubernetes (k3s) sobre AWS EC2 |
 | [v1.4.1](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.1) | PATCH | `hotfix/1.4.1` ([#51](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/pull/51)) | Corrección: el pipeline se conecta a AWS solo con el kubeconfig (el plan gratuito bloquea EC2 desde OIDC) |
 | [v1.4.2](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.2) | PATCH | `release/1.4.2` | Documentación: evidencia del despliegue en AWS y README actualizado |
+| [v1.4.3](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.4.3) | PATCH | `release/1.4.3` | Documentación: reflexión personal de la EP3 |
+| [v1.5.0](https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/releases/tag/v1.5.0) | MINOR | `release/1.5.0` | **EFT**: malla de servicios Istio, AWS CloudWatch, pruebas dentro del contenedor y publicación en Docker Hub |
 
 ```bash
 git tag -l -n1                     # tags con su mensaje
@@ -545,7 +547,8 @@ Resumen (el detalle está en la [guía de buenas prácticas](docs/GUIA-BUENAS-PR
 | [docs/TRAZABILIDAD.md](docs/TRAZABILIDAD.md) | Registro del flujo GitFlow: comandos, PRs, tags y cómo rastrear cada cambio |
 | [docs/MONITOREO.md](docs/MONITOREO.md) | Prometheus, Grafana, Loki y Alertmanager: métricas, logs, dashboards, alertas, integración con el pipeline y **cómo tomar decisiones** con cada métrica |
 | [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md) | Políticas OPA, auditoría, SonarCloud, branch protection y las **compuertas que detienen el pipeline** |
-| [docs/NUBE.md](docs/NUBE.md) | Despliegue de production en Kubernetes (k3s) sobre AWS EC2: creación, conexión del pipeline, consumo del crédito y operación |
+| [docs/NUBE.md](docs/NUBE.md) | Despliegue de production en Kubernetes (k3s) sobre AWS EC2: creación, conexión del pipeline, CloudWatch, consumo del crédito y operación |
+| [docs/ISTIO.md](docs/ISTIO.md) | Malla de servicios Istio: mTLS, autorización, gestión del tráfico, métricas de red, dashboard y verificación en el pipeline |
 | [docs/GUIA-BUENAS-PRACTICAS.md](docs/GUIA-BUENAS-PRACTICAS.md) | Naming de ramas, commits, flujos de merge, revisión, versionado, estructura de carpetas |
 | [SECURITY.md](SECURITY.md) | Política de seguridad y controles automáticos |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Pasos rápidos para contribuir |
@@ -569,13 +572,14 @@ El microservicio base (`productos-service`) lo desarrollamos durante la Evaluaci
 | EP1 | Claude Code (Anthropic, Claude Opus 5.5), octubre 2026 | Correcciones puntuales en el código base del microservicio, ajustes al workflow inicial de GitHub Actions, al Dockerfile, y redacción descriptiva de documentación técnica. |
 | EP2 | Claude Code (Anthropic, Claude Opus 5.5), octubre 2026 | Apoyo en la corrección de errores puntuales del pipeline y de la configuración de Kubernetes, ajustes en las pruebas y en el Dockerfile, y redacción descriptiva de la documentación técnica (README, CI-CD, ORQUESTACION). |
 | EP3 | Claude Code (Anthropic, Claude Opus 5.5), noviembre 2026 | Apoyo en el despliegue de production en AWS: scripts para crear y operar el clúster k3s en EC2, ajustes del job de despliegue y diagnóstico de los bloqueos del plan gratuito de AWS (EKS y llamadas a EC2 desde OIDC). También en la redacción descriptiva de la documentación (NUBE.md, README, CI-CD y CHANGELOG) y en la preparación de las releases 1.4.x. |
+| EFT | Claude Code (Anthropic, Claude Opus 5.5), diciembre 2026 | Apoyo en la etapa `test` del Dockerfile y la publicación en Docker Hub, el script de AWS CloudWatch, la configuración de Istio (instalación con Helm, manifiestos de la malla, dashboard y reglas OPA), el diagnóstico de los fallos de staging al incorporar Istio, y la redacción descriptiva de la documentación (ISTIO.md, NUBE.md, MONITOREO.md, CI-CD, README y CHANGELOG) y de la release 1.5.0. |
 
 ### Qué hicimos sin IA
 
 - El **diseño del pipeline** y su orden de jobs.
 - Las **decisiones técnicas** de la sección *Decisiones técnicas*.
 - La **elección de GitFlow** y su justificación.
-- Las **conclusiones y reflexiones personales** de cada integrante (EP1 y EP2).
+- Las **conclusiones y reflexiones personales** de cada integrante (EP1, EP2 y EP3).
 - La **implementación de cada cambio**: escritura de manifiestos, scripts, tests, workflow, PRs, resolución de conflictos y merges.
 
 Esas secciones las escribimos nosotros, sin apoyo de IA, como exige la pauta.
@@ -648,6 +652,12 @@ Mi aporte al trabajo en pareja estuvo principalmente en la implementación del d
 Algo que me pareció bastante interesante fue poder visualizar las métricas de la aplicación en tiempo real, como el consumo de recursos, los tiempos de respuesta y la disponibilidad de las réplicas. También le encontré bastante sentido a incorporar validaciones en base a estas métricas, ya que un despliegue exitoso no significa necesariamente que la aplicación esté funcionando de la manera esperada.
 
 Haciendo una comparación con la primera evaluación, considero que el proyecto evolucionó bastante y que a medida que fuimos incorporando nuevas herramientas pude conectar diversos conceptos vistos en clases. Esta experiencia también me permitió identificar varias cosas que pasaba por alto en mis proyectos anteriores. Me quedo principalmente con la importancia de mantener un flujo de trabajo automatizado, seguro y que permita detectar problemas de manera temprana, algo que espero aplicar en mis futuros proyectos.
+
+#### Reflexión de Benjamín Stavrakopulos
+
+Durante este trabajo fui aprendiendo varias cosas que al principio no tenía tan claras, especialmente sobre cómo se relacionan las distintas herramientas que fuimos incorporando al proyecto. A medida que avanzábamos en las evaluaciones, el trabajo se fue haciendo más complejo y tuvimos que ir resolviendo distintos problemas, lo que me ayudó a entender mejor cómo funciona todo en la práctica.
+
+Una de las cosas que más me costó fue el despliegue en AWS, principalmente por las conexiones con la nube y las limitaciones que nos encontramos al utilizar los 100 dólares de créditos gratuitos que ofrece la plataforma al crear una cuenta. Esto nos obligó a buscar alternativas y ajustar algunas cosas para lograr que el despliegue funcionara correctamente, lo que también fue una parte importante de mi aprendizaje.
 
 ## Autores
 

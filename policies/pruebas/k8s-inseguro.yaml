@@ -10,7 +10,7 @@ spec:
   replicas: 1
   selector: { matchLabels: { app: x } }
   template:
-    metadata: { labels: { app: x } }
+    metadata: { labels: { app: x, sidecar.istio.io/inject: "false" } }
     spec:
       hostNetwork: true
       containers:

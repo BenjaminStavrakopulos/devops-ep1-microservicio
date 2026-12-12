@@ -17,11 +17,11 @@ flowchart LR
   subgraph aws["AWS · us-east-1 · VPC por defecto"]
     sg["Security group productos-k3s<br/>80 y 6443 abiertos · 22 bajo demanda"]
     subgraph srv["EC2 m7i-flex.large · Elastic IP<br/>k3s server (plano de control + nodo)"]
-      prod1["API · PostgreSQL"]
-      mon["Prometheus, Grafana,<br/>Loki, Alertmanager"]
+      prod1["API · PostgreSQL<br/>+ sidecars Istio"]
+      mon["Prometheus, Grafana,<br/>Loki, Alertmanager, istiod"]
     end
     subgraph agt["EC2 m7i-flex.large<br/>k3s agent (nodo)"]
-      prod2["API"]
+      prod2["API + sidecar Istio"]
     end
   end
   usuario["Cliente"] -- "http://IP-elástica" --> srv
@@ -37,6 +37,7 @@ flowchart LR
 | Exposición | Overlay [`k8s/overlays/nube`](../k8s/overlays/nube): Service `LoadBalancer` atendido por ServiceLB | La API queda en `http://<IP elástica>/`; Grafana y Prometheus **no** se exponen |
 | Almacenamiento | StorageClass `local-path` (por defecto en k3s) | PostgreSQL, Prometheus (15 días), Grafana y Loki persisten en el disco del nodo, también al apagar y encender |
 | Seguridad de la instancia | IMDSv2 obligatorio, discos cifrados, Traefik desactivado | Menos superficie de ataque |
+| Monitoreo de los nodos | Agente de **CloudWatch** con rol IAM propio (ver [Monitoreo con AWS CloudWatch](#monitoreo-con-aws-cloudwatch)) | Métricas, logs, alarmas y dashboard de la infraestructura desde fuera del clúster |
 
 ## Cómo se conecta el pipeline con el clúster
 
@@ -89,7 +90,7 @@ Pasos opcionales recomendados:
 
 1. **Seleccionar el clúster de destino**: si está `KUBE_CONFIG_NUBE`, usa el clúster de AWS y el overlay `nube`; si no, crea un clúster kind efímero y lo indica con un *warning*. Así el pipeline sigue siendo verificable aunque el clúster se elimine.
 2. **Conectar** con el kubeconfig y esperar los 2 nodos `Ready` (si las instancias están apagadas, falla con un mensaje claro).
-3. **Instalar o actualizar la observabilidad** con el perfil `nube` (discos persistentes).
+3. **Instalar o actualizar la observabilidad** con el perfil `nube` (discos persistentes) y la **malla Istio** con el perfil `k3s` ([ISTIO.md](ISTIO.md)).
 4. **Desplegar** la imagen publicada en GHCR **por digest**, con rollback automático si falla el rollout o el humo.
 5. **Compuerta de SLO** con Prometheus y Loki (rollback si no se cumple).
 6. **Publicar métricas del pipeline** en el Pushgateway: en el clúster persistente se acumulan y Grafana muestra el historial de despliegues.
@@ -114,6 +115,51 @@ kubectl -n monitoring port-forward svc/grafana 3001:80    # http://localhost:300
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
 ```
 
+## Monitoreo con AWS CloudWatch
+
+Además del stack que corre dentro del clúster (Prometheus, Grafana, Loki), los nodos EC2 de production envían métricas y logs a **Amazon CloudWatch**. Se configura una vez desde CloudShell, con las instancias encendidas:
+
+```bash
+bash scripts/nube/cloudwatch-k3s.sh instalar
+# Opcional: recibir las alarmas por correo (hay que confirmar la suscripción en el correo de AWS)
+ALERTA_EMAIL=correo@dominio.cl bash scripts/nube/cloudwatch-k3s.sh instalar
+
+bash scripts/nube/cloudwatch-k3s.sh estado     # alarmas, métricas recibidas y logs
+bash scripts/nube/cloudwatch-k3s.sh eliminar   # quita CloudWatch; el clúster sigue igual
+```
+
+El script ([`scripts/nube/cloudwatch-k3s.sh`](../scripts/nube/cloudwatch-k3s.sh)) es idempotente y crea:
+
+| Elemento | Configuración |
+|----------|---------------|
+| Permisos | Rol IAM y perfil de instancia `productos-k3s-cloudwatch` con la política administrada `CloudWatchAgentServerPolicy`, asociado a los 2 nodos. Sin llaves de acceso: el agente obtiene credenciales temporales del IMDSv2, limitado a **1 salto** para que los pods del clúster no puedan usar el rol |
+| Agente | **CloudWatch Agent** (paquete oficial de AWS) en cada nodo, con la configuración versionada en [`scripts/nube/cloudwatch-agente.json`](../scripts/nube/cloudwatch-agente.json). Queda habilitado al arranque, por lo que sigue funcionando después de `operar-k3s.sh apagar/encender` |
+| Métricas | De EC2 sin agente: `CPUUtilization`, `NetworkIn/Out`, `StatusCheckFailed`. Del agente, cada 60 s: memoria (`mem_used_percent`) y disco raíz (`disk_used_percent`) por nodo |
+| Logs | Los logs JSON de los contenedores del namespace `productos-production` llegan al log group `/productos-devops/productos-production` (un stream por nodo, retención de **7 días**) |
+| Métrica desde los logs | Un *metric filter* suma 1 a `ProductosDevops/ErroresAPI` por cada línea con `"level":"error"` (errores 5xx y fallos no controlados). El patrón se prueba contra una línea de error y una de info antes de crearlo |
+| Alarmas (7) | Por nodo: CPU > 80 % y memoria > 85 % durante 10 min, y status check fallido. Global: ≥ 5 errores de la API en 5 min. Con `ALERTA_EMAIL` se notifican por correo (SNS) |
+| Dashboard | `productos-k3s`: estado de las alarmas, CPU, memoria, disco, red y status checks por nodo, errores de la API y dos consultas de **Logs Insights** (peticiones por código de estado y últimos errores) |
+
+Qué mira cada lado:
+
+| | Prometheus + Grafana + Loki | CloudWatch |
+|---|---|---|
+| Dónde corre | Dentro del clúster (staging y production) | Servicio de AWS, fuera del clúster (solo production) |
+| Qué observa | La aplicación y Kubernetes: peticiones, latencia, errores, réplicas, HPA, base de datos | Las máquinas EC2: CPU, memoria, disco, red, status checks; y una copia de los logs de la API |
+| Lo usa el pipeline | Sí: compuerta de SLO y métricas del CI/CD | No: el pipeline no tiene credenciales de AWS (ver [Por qué no se usa OIDC con AWS](#por-qué-no-se-usa-oidc-con-aws)); los logs de cada despliegue sí llegan a CloudWatch a través del agente |
+
+Consultas útiles en **CloudWatch > Logs Insights** (log group `/productos-devops/productos-production`):
+
+```text
+# Peticiones por código de estado
+parse @message /"status":(?<status>[0-9]+)/ | filter ispresent(status) | stats count(*) by status
+
+# Seguir una petición por su X-Request-Id
+filter @message like /"requestId":"<id>"/ | fields @timestamp, @logStream, @message
+```
+
+Costo: queda dentro de la capa gratuita permanente de CloudWatch (5 de 10 métricas personalizadas, 7 de 10 alarmas, 1 de 3 dashboards y pocos MB de los 5 GB de logs al mes). `eliminar-k3s.sh` también borra todo lo de CloudWatch.
+
 ## Consumo del crédito y cómo detenerlo
 
 | Recurso | Consumo aproximado (us-east-1) |
@@ -121,6 +167,7 @@ kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-passwor
 | 2 × m7i-flex.large encendidas | ≈ USD 0,19 / hora |
 | IPs públicas (Elastic IP + IP del agente) | ≈ USD 0,01 / hora |
 | Discos gp3 (2 × 30 GB) | ≈ USD 4,8 / mes (también apagado) |
+| CloudWatch (métricas, alarmas, dashboard, logs) | USD 0 dentro de la capa gratuita |
 | **Encendido** | **≈ USD 0,20 / hora (≈ USD 4,8 por día)** |
 | **Apagado** | **≈ USD 0,30 por día** (discos + Elastic IP) |
 
@@ -130,7 +177,7 @@ El plan gratuito descuenta todo del crédito de USD 100 y **no cobra a la tarjet
 bash scripts/nube/operar-k3s.sh apagar
 bash scripts/nube/operar-k3s.sh encender
 
-# Eliminar todo (instancias, discos, Elastic IP, security group y llaves).
+# Eliminar todo (instancias, discos, Elastic IP, security group, llaves y CloudWatch).
 # Después borrar en GitHub el secreto KUBE_CONFIG_NUBE: el pipeline vuelve a usar kind
 bash scripts/nube/eliminar-k3s.sh
 ```
