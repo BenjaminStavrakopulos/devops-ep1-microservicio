@@ -12,3 +12,4 @@ spec:
     - name: http
       port: 80
       targetPort: http
+      appProtocol: http    # le indica a Istio el protocolo (métricas y políticas HTTP en la malla)

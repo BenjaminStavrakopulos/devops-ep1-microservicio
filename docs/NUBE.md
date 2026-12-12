@@ -17,11 +17,11 @@ flowchart LR
   subgraph aws["AWS · us-east-1 · VPC por defecto"]
     sg["Security group productos-k3s<br/>80 y 6443 abiertos · 22 bajo demanda"]
     subgraph srv["EC2 m7i-flex.large · Elastic IP<br/>k3s server (plano de control + nodo)"]
-      prod1["API · PostgreSQL"]
-      mon["Prometheus, Grafana,<br/>Loki, Alertmanager"]
+      prod1["API · PostgreSQL<br/>+ sidecars Istio"]
+      mon["Prometheus, Grafana,<br/>Loki, Alertmanager, istiod"]
     end
     subgraph agt["EC2 m7i-flex.large<br/>k3s agent (nodo)"]
-      prod2["API"]
+      prod2["API + sidecar Istio"]
     end
   end
   usuario["Cliente"] -- "http://IP-elástica" --> srv
@@ -90,7 +90,7 @@ Pasos opcionales recomendados:
 
 1. **Seleccionar el clúster de destino**: si está `KUBE_CONFIG_NUBE`, usa el clúster de AWS y el overlay `nube`; si no, crea un clúster kind efímero y lo indica con un *warning*. Así el pipeline sigue siendo verificable aunque el clúster se elimine.
 2. **Conectar** con el kubeconfig y esperar los 2 nodos `Ready` (si las instancias están apagadas, falla con un mensaje claro).
-3. **Instalar o actualizar la observabilidad** con el perfil `nube` (discos persistentes).
+3. **Instalar o actualizar la observabilidad** con el perfil `nube` (discos persistentes) y la **malla Istio** con el perfil `k3s` ([ISTIO.md](ISTIO.md)).
 4. **Desplegar** la imagen publicada en GHCR **por digest**, con rollback automático si falla el rollout o el humo.
 5. **Compuerta de SLO** con Prometheus y Loki (rollback si no se cumple).
 6. **Publicar métricas del pipeline** en el Pushgateway: en el clúster persistente se acumulan y Grafana muestra el historial de despliegues.

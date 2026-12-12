@@ -7,6 +7,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 ## [No publicado]
 
 ### Agregado
+- **Malla de servicios Istio 1.32.1** en staging y production ([docs/ISTIO.md](docs/ISTIO.md)): instalación con Helm en el pipeline (`scripts/instalar-istio.sh`, Istio CNI para mantener Pod Security *restricted*, native sidecars); mTLS en el namespace y **obligatorio** hacia PostgreSQL con autorización por identidad; `DestinationRule` y `VirtualService` con balanceo, reintentos seguros, timeouts y *circuit breaker*; métricas de Envoy en Prometheus (PodMonitor), log de acceso en Loki y dashboard de Grafana; verificación de la malla en la compuerta de SLO; reglas OPA MESH-01 a MESH-03.
 - **AWS CloudWatch** para el clúster de production ([`scripts/nube/cloudwatch-k3s.sh`](scripts/nube/cloudwatch-k3s.sh)): agente en los 2 nodos EC2 con rol IAM propio, métricas de memoria y disco, logs de la API en CloudWatch Logs, métrica de errores desde los logs, 7 alarmas (con correo opcional por SNS) y dashboard `productos-k3s`. `eliminar-k3s.sh` también lo elimina.
 - Pruebas unitarias e integración **dentro de un contenedor**: etapa `test` en el Dockerfile que el job *Build de imagen* construye y ejecuta sin red antes de construir la imagen final.
 - Publicación de la imagen en **Docker Hub** (además de GHCR) en el job *Publicar imagen*, con los secretos `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN`; si no están, se avisa y se sigue.

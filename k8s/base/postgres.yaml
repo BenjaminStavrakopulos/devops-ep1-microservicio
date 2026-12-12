@@ -15,9 +15,11 @@ spec:
     - name: postgres
       port: 5432
       targetPort: postgres
+      appProtocol: tcp     # le indica a Istio el protocolo (sin detección automática)
     - name: metrics
       port: 9187
       targetPort: metrics
+      appProtocol: http
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -37,6 +39,7 @@ spec:
       labels:
         app.kubernetes.io/name: productos-db
         app.kubernetes.io/component: database
+        sidecar.istio.io/inject: "true"   # mTLS obligatorio hacia la base de datos (ver istio.yaml)
     spec:
       automountServiceAccountToken: false
       securityContext:

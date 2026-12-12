@@ -212,7 +212,18 @@ jobs:
           helm template pushgateway prometheus-community/prometheus-pushgateway --version "$PUSHGATEWAY_VERSION" -n monitoring \
             -f k8s/monitoring/values-pushgateway.yaml > /dev/null
           jq -e '.panels | length > 20' k8s/base/dashboards/productos-service.json > /dev/null
-          echo "Los 4 charts del stack de observabilidad y el dashboard son válidos"
+          jq -e '.panels | length > 5' k8s/base/dashboards/istio-malla.json > /dev/null
+          echo "Los 4 charts del stack de observabilidad y los dashboards son válidos"
+      - name: Validar los values de Helm de Istio
+        run: |
+          helm repo add istio https://blob.istio.io/istio-release/charts
+          helm repo update istio
+          eval "$(sed -nE 's/^([A-Z_]+_VERSION)="(.+)"/\1=\2/p' scripts/instalar-istio.sh)"
+          helm template istio-base istio/base --version "$ISTIO_VERSION" -n istio-system > /dev/null
+          helm template istio-cni istio/cni --version "$ISTIO_VERSION" -n istio-system -f k8s/istio/values-cni.yaml > /dev/null
+          helm template istio-cni istio/cni --version "$ISTIO_VERSION" -n istio-system -f k8s/istio/values-cni.yaml --set global.platform=k3s > /dev/null
+          helm template istiod istio/istiod --version "$ISTIO_VERSION" -n istio-system -f k8s/istio/values-istiod.yaml > /dev/null
+          echo "Los charts de Istio ${ISTIO_VERSION} (base, cni, istiod) son válidos con nuestros values"
       # Bloqueo: configuraciones inseguras HIGH/CRITICAL en manifiestos o Dockerfile (privilegios, root, etc.)
       - name: Analizar configuración de seguridad (Trivy config)
         run: |
@@ -441,6 +452,10 @@ jobs:
         run: kind load docker-image "$IMAGE" --name productos
       - name: Instalar observabilidad (Prometheus, Alertmanager, Grafana, Loki, Alloy, Pushgateway)
         run: bash scripts/instalar-monitoreo.sh
+      # Malla de servicios: mTLS entre pods, gestión del tráfico y métricas de red (Envoy). Va antes del
+      # despliegue para que los pods de la app se creen con su sidecar
+      - name: Instalar o actualizar Istio (malla de servicios)
+        run: bash scripts/instalar-istio.sh
       - name: Descargar resumen de pruebas y cobertura
         uses: actions/download-artifact@v4
         with:
@@ -504,6 +519,7 @@ jobs:
           kubectl -n productos-staging describe pods | tail -80
           kubectl -n productos-staging logs -l app.kubernetes.io/part-of=productos --tail 50 --prefix
           kubectl -n monitoring get pods -o wide || true
+          kubectl -n istio-system get pods -o wide || true
 
   publicar-imagen:
     name: Publicar imagen en GHCR (production)
@@ -667,6 +683,10 @@ jobs:
         env:
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         run: bash scripts/instalar-monitoreo.sh
+      # Malla de servicios: mTLS entre pods, gestión del tráfico y métricas de red (Envoy). Va antes del
+      # despliegue para que los pods de la app se creen con su sidecar
+      - name: Instalar o actualizar Istio (malla de servicios)
+        run: bash scripts/instalar-istio.sh
       - name: Descargar resumen de pruebas y cobertura
         uses: actions/download-artifact@v4
         with:
@@ -745,6 +765,7 @@ jobs:
           kubectl -n productos-production describe pods | tail -80
           kubectl -n productos-production logs -l app.kubernetes.io/part-of=productos --tail 50 --prefix
           kubectl -n monitoring get pods -o wide || true
+          kubectl -n istio-system get pods -o wide || true
 
   dashboard-metricas:
     name: Dashboard de métricas CI/CD (GitHub Pages)

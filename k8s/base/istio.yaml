@@ -1,0 +1,120 @@
+# Malla de servicios (Istio): red y métricas entre los servicios del namespace.
+# Los pods reciben un sidecar Envoy porque el namespace tiene la etiqueta istio-injection=enabled
+# (ver overlays/*/namespace.yaml). Istio se instala con scripts/instalar-istio.sh.
+
+# --- Seguridad de la red --------------------------------------------------------------------------
+# mTLS en modo PERMISSIVE para el namespace: entre pods con sidecar el tráfico va cifrado y autenticado
+# con mTLS automáticamente; se aceptan además conexiones sin mTLS porque a la API le llega tráfico de fuera
+# de la malla (ServiceLB / port-forward) y Prometheus (sin sidecar) lee /metrics.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+spec:
+  mtls:
+    mode: PERMISSIVE
+---
+# PostgreSQL: mTLS OBLIGATORIO en el puerto 5432 (solo acepta clientes de la malla con certificado).
+# El puerto 9187 (postgres-exporter) sigue aceptando a Prometheus, que no tiene sidecar.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: productos-db
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: productos-db
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    9187:
+      mode: PERMISSIVE
+---
+# Autorización por identidad (además de la NetworkPolicy por IP): a la base de datos solo se conecta
+# la cuenta de servicio de la API (identidad del certificado mTLS). Todo lo demás se rechaza.
+# La NetworkPolicy permitir-db-desde-api limita además el origen a pods del mismo namespace.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: productos-db
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: productos-db
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["*/sa/productos-api"]
+      to:
+        - operation:
+            ports: ["5432"]
+    # Métricas del exporter para Prometheus (fuera de la malla, sin identidad mTLS)
+    - to:
+        - operation:
+            ports: ["9187"]
+---
+# --- Gestión del tráfico hacia la API -------------------------------------------------------------
+# Lo aplican los sidecars de los clientes dentro de la malla (y el sidecar de la API para las conexiones entrantes).
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: productos-api
+spec:
+  host: productos-api
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST        # envía cada petición a la réplica con menos peticiones en curso
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 2s
+      http:
+        http1MaxPendingRequests: 200
+        # Node.js cierra las conexiones inactivas a los 5 s (keepAliveTimeout): Envoy las cierra antes
+        # para no reutilizar una conexión que la app ya cerró (evita 503 esporádicos)
+        idleTimeout: 4s
+    # Saca temporalmente del balanceo a una réplica que responde 5xx seguidos (circuit breaker)
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: productos-api
+spec:
+  hosts:
+    - productos-api
+  http:
+    - route:
+        - destination:
+            host: productos-api
+            port:
+              number: 80
+      timeout: 10s
+      # Reintentos solo cuando la petición no alcanzó a llegar a la app (seguros también para POST)
+      retries:
+        attempts: 2
+        perTryTimeout: 3s
+        retryOn: connect-failure,refused-stream,reset-before-request
+---
+# --- Métricas de la malla ---------------------------------------------------------------------------
+# Prometheus lee las métricas de cada sidecar Envoy (istio_requests_total, istio_request_duration_milliseconds,
+# istio_tcp_*): tráfico entre servicios con origen, destino, código de respuesta y si fue con mTLS.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: istio-sidecars
+  labels:
+    app.kubernetes.io/name: istio-sidecars
+spec:
+  selector:
+    matchLabels:
+      security.istio.io/tlsMode: istio      # etiqueta que Istio agrega a los pods con sidecar
+  podMetricsEndpoints:
+    - port: http-envoy-prom
+      path: /stats/prometheus
+      interval: 15s

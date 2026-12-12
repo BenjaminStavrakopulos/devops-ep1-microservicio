@@ -56,6 +56,7 @@ flowchart LR
 | **kube-state-metrics / node-exporter** | incluidos | Estado de los objetos de Kubernetes (réplicas, HPA, reinicios) y recursos de los nodos |
 | **Loki** | 21.6.4 | Almacena los logs y permite consultarlos con LogQL |
 | **Grafana Alloy** | 1.16.0 | Agente que lee los logs de los pods y los envía a Loki |
+| **Istio** (sidecars Envoy) | 1.32.1 | Métricas de red entre servicios (`istio_requests_total`, latencia, TCP, mTLS) con un PodMonitor, log de acceso de Envoy y dashboard propio. Ver [ISTIO.md](ISTIO.md) |
 | **Pushgateway** | 3.11.2 | Recibe las métricas que genera el pipeline (no son de un proceso de larga duración) |
 | **postgres-exporter** | v0.21.1 | Sidecar que expone las métricas de PostgreSQL |
 | **AWS CloudWatch** (solo production) | CloudWatch Agent | Métricas de los nodos EC2 (CPU, memoria, disco, red, status checks), copia de los logs de la API, métrica de errores, alarmas y dashboard. Ver [NUBE.md](NUBE.md#monitoreo-con-aws-cloudwatch) |
