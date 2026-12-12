@@ -6,6 +6,9 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [No publicado]
 
+### Documentación
+- Sección de la EFT en el README con las evidencias de la versión 1.5.0 en production: pruebas dentro del contenedor, Istio en el clúster de AWS, mTLS medido por la compuerta de SLO y pruebas de orquestación.
+
 ## [1.5.0] - 2026-12-11
 
 ### Agregado
