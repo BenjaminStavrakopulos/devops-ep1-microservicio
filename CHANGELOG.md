@@ -7,6 +7,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 ## [No publicado]
 
 ### Agregado
+- **AWS CloudWatch** para el clúster de production ([`scripts/nube/cloudwatch-k3s.sh`](scripts/nube/cloudwatch-k3s.sh)): agente en los 2 nodos EC2 con rol IAM propio, métricas de memoria y disco, logs de la API en CloudWatch Logs, métrica de errores desde los logs, 7 alarmas (con correo opcional por SNS) y dashboard `productos-k3s`. `eliminar-k3s.sh` también lo elimina.
 - Pruebas unitarias e integración **dentro de un contenedor**: etapa `test` en el Dockerfile que el job *Build de imagen* construye y ejecuta sin red antes de construir la imagen final.
 - Publicación de la imagen en **Docker Hub** (además de GHCR) en el job *Publicar imagen*, con los secretos `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN`; si no están, se avisa y se sigue.
 

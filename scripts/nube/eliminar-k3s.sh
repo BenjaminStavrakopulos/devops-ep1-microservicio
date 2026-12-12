@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Elimina el clúster k3s y todos sus recursos en AWS (instancias, discos, Elastic IP, security group,
-# par de llaves y, si existe, el rol de GitHub de la v1.4.0). Después hay que borrar en GitHub el secreto
+# par de llaves, CloudWatch (rol del agente, logs, alarmas y dashboard) y, si existe, el rol de GitHub de la v1.4.0). Después hay que borrar en GitHub el secreto
 # KUBE_CONFIG_NUBE: el pipeline vuelve a desplegar production en kind.
 #
 # Uso (AWS CloudShell, en la carpeta del repositorio): bash scripts/nube/eliminar-k3s.sh
@@ -20,6 +20,9 @@ if [[ -n "$IDS" ]]; then
   # shellcheck disable=SC2086
   aws ec2 wait instance-terminated --instance-ids $IDS
 fi
+
+# CloudWatch: rol y perfil del agente, log group, alarmas, dashboard y tema SNS (las instancias ya no existen)
+bash "$(dirname "$0")/cloudwatch-k3s.sh" eliminar --sin-agente
 
 # Elastic IP (cobra aunque no esté asociada)
 for asignacion in $(aws ec2 describe-addresses --filters "Name=tag:proyecto,Values=${PROYECTO}" --query 'Addresses[].AllocationId' --output text); do
