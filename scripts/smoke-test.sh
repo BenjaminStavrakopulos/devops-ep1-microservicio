@@ -43,7 +43,10 @@ verificar "Eliminar inexistente"       404 DELETE /api/productos/999
 
 # Observabilidad: la instancia expone métricas Prometheus (detrás de Nginx se ocultan con 404)
 if [[ "${SMOKE_METRICAS:-si}" == "si" ]]; then
-  if curl -fs "${BASE_URL}/metrics" | grep -q '^http_requests_total'; then
+  # Se guarda la respuesta antes de buscar: con pipefail, "curl | grep -q" falla al azar porque grep termina
+  # en la primera coincidencia y curl recibe SIGPIPE si aún le queda respuesta por escribir (el histograma)
+  METRICAS="$(curl -fs "${BASE_URL}/metrics" || true)"
+  if grep -q '^http_requests_total' <<< "$METRICAS"; then
     echo "  OK    Métricas Prometheus (GET /metrics)"
   else
     echo "  FALLO Métricas Prometheus (GET /metrics sin http_requests_total)"

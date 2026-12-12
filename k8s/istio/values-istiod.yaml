@@ -1,0 +1,37 @@
+# Values del chart istiod (plano de control de Istio). Ajustados a un clúster pequeño:
+# en kind dentro del runner de GitHub Actions y en los 2 nodos k3s de AWS.
+
+# Una réplica fija: en este tamaño de clúster el autoescalado del plano de control no aporta
+autoscaleEnabled: false
+replicaCount: 1
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { cpu: "1", memory: 1Gi }
+
+# Istio CNI configura la red de los pods desde el nodo: el sidecar no necesita un contenedor
+# init con NET_ADMIN y los namespaces de la app mantienen Pod Security "restricted"
+cni:
+  enabled: true
+
+env:
+  # El sidecar corre como "native sidecar" de Kubernetes: arranca antes que la app y termina
+  # después de ella (rolling updates sin cortar peticiones; los pods de prueba sí terminan)
+  ENABLE_NATIVE_SIDECARS: "true"
+
+meshConfig:
+  # Prometheus ya lee /metrics de la app con su ServiceMonitor; las métricas de Envoy
+  # se leen aparte con un PodMonitor (puerto 15090)
+  enablePrometheusMerge: false
+  # Log de acceso de Envoy en JSON por la salida estándar: Alloy lo envía a Loki junto a los logs
+  # de la app. Incluye el x-request-id, el mismo requestId que registra la app
+  accessLogFile: /dev/stdout
+  accessLogEncoding: JSON
+  defaultConfig:
+    holdApplicationUntilProxyStarts: true
+
+global:
+  proxy:
+    # Recursos del sidecar Envoy que se inyecta en cada pod (los valores por defecto piden 100m / 128Mi)
+    resources:
+      requests: { cpu: 10m, memory: 48Mi }
+      limits: { cpu: 500m, memory: 256Mi }

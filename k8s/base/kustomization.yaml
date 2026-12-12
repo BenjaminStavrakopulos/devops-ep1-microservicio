@@ -15,12 +15,15 @@ resources:
   # Observabilidad: objetivos de scraping, reglas de alerta y dashboard de Grafana
   - servicemonitor.yaml
   - prometheusrule.yaml
+  # Malla de servicios: mTLS, autorización, gestión del tráfico y métricas de Envoy
+  - istio.yaml
 
 # El sidecar de Grafana carga automáticamente los ConfigMaps con la etiqueta grafana_dashboard=1
 configMapGenerator:
   - name: productos-dashboard
     files:
       - dashboards/productos-service.json
+      - dashboards/istio-malla.json
     options:
       disableNameSuffixHash: true
       labels:

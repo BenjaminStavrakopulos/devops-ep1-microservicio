@@ -3,7 +3,9 @@
 #   1. Genera tráfico real contra el Service desde un pod dentro del clúster.
 #   2. Consulta Prometheus y Loki y verifica que el monitoreo funciona de punta a punta:
 #      Prometheus lee todas las réplicas y la base de datos, las reglas de alerta están cargadas
-#      y Loki recibe los logs estructurados del servicio.
+#      y Loki recibe los logs estructurados del servicio. También verifica la malla de Istio: cada réplica
+#      tiene su sidecar, Envoy mide el tráfico, el tráfico interno a la API va con mTLS y la conexión
+#      de la API a PostgreSQL también.
 #   3. Compara los indicadores con los objetivos (SLO). Si alguno no se cumple, revierte el
 #      despliegue (rollout undo) y termina con error: el pipeline se detiene y no se promueve la versión.
 # Deja los valores medidos en $SALIDA (JSON) y en el Job Summary.
@@ -110,6 +112,15 @@ DB_UP="$(promql "max(pg_up{job=\"productos-db\",namespace=\"${NS}\"})")"
 REGLAS="$(curl -fs http://localhost:9090/api/v1/rules | jq '[.data.groups[] | select(.name | startswith("productos-service")) | .rules[]] | length')"
 ALERTAS_CRITICAS="$(promql "count(ALERTS{alertstate=\"firing\",severity=\"critical\",servicio=\"productos-service\"}) or vector(0)")"
 
+# Malla de servicios (Istio): métricas de los sidecars Envoy (reporter=destination: las mide el sidecar que recibe)
+MALLA="reporter=\"destination\",destination_workload_namespace=\"${NS}\""
+INTERNO="${MALLA},destination_workload=\"productos-api\",source_workload_namespace=\"${NS}\""
+MALLA_PETICIONES_S="$(promql "sum(rate(istio_requests_total{${MALLA},destination_workload=\"productos-api\"}[${VENTANA}]))")"
+MALLA_MTLS="$(promql "sum(rate(istio_requests_total{${INTERNO},connection_security_policy=\"mutual_tls\"}[${VENTANA}])) / sum(rate(istio_requests_total{${INTERNO}}[${VENTANA}]))")"
+MALLA_DB_MTLS="$(promql "sum(istio_tcp_connections_opened_total{${MALLA},destination_workload=\"productos-db\",connection_security_policy=\"mutual_tls\"})")"
+CON_SIDECAR="$(kubectl -n "$NS" get pods -l app.kubernetes.io/name=productos-api -o json \
+  | jq '[.items[] | select(.status.phase == "Running") | select([(.spec.initContainers // [])[], .spec.containers[]] | map(.name) | index("istio-proxy"))] | length')"
+
 # Loki: líneas de log del servicio recibidas en los últimos 10 minutos (y cuántas son errores)
 loki_total() {
   curl -fsG "http://localhost:3100/loki/api/v1/query" --data-urlencode "query=$1" \
@@ -147,6 +158,10 @@ evaluar "PostgreSQL disponible (pg_up)" "$DB_UP" ">=" "1"
 evaluar "Reglas de alerta cargadas en Prometheus" "$REGLAS" ">=" "1"
 evaluar "Alertas críticas activas" "$ALERTAS_CRITICAS" "<" "1"
 evaluar "Líneas de log recibidas por Loki (10 min)" "$LOGS_TOTAL" ">" "0"
+evaluar "Réplicas de la API con sidecar de Istio" "$CON_SIDECAR" ">=" "$REPLICAS"
+evaluar "Peticiones medidas por la malla (Envoy, req/s)" "$MALLA_PETICIONES_S" ">" "0"
+evaluar "Tráfico interno a la API cifrado con mTLS" "$MALLA_MTLS" ">=" "1"
+evaluar "Conexiones de la API a PostgreSQL con mTLS" "$MALLA_DB_MTLS" ">" "0"
 {
   echo ""
   echo "| Métrica de uso | Valor |"
@@ -179,6 +194,9 @@ jq -n \
   --argjson errores_registrados "${ERRORES_REGISTRADOS/NaN/null}" \
   --argjson logs_error "${LOGS_ERROR:-0}" \
   --argjson logs_total "${LOGS_TOTAL:-0}" \
+  --argjson malla_peticiones_s "${MALLA_PETICIONES_S/NaN/null}" \
+  --argjson malla_mtls "${MALLA_MTLS/NaN/null}" \
+  --argjson malla_db_conexiones_mtls "${MALLA_DB_MTLS/NaN/null}" \
   --argjson slo_cumplido "$([[ ${#FALLOS[@]} -eq 0 ]] && echo true || echo false)" \
   --argjson slo_fallos "$([[ ${#FALLOS[@]} -eq 0 ]] && echo '[]' || printf '%s\n' "${FALLOS[@]}" | jq -R . | jq -s .)" \
   '$ARGS.named' > "$SALIDA"
