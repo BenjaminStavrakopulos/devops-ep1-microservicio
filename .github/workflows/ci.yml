@@ -298,6 +298,13 @@ jobs:
       TRIVY: aquasec/trivy:0.74.0
     steps:
       - uses: actions/checkout@v5
+      # Las pruebas también corren DENTRO de un contenedor con la misma imagen base que producción
+      # (etapa "test" del Dockerfile). Sin red: demuestra que no dependen de servicios externos.
+      # Si alguna prueba o el umbral de cobertura falla, la imagen no se construye ni se despliega.
+      - name: Construir imagen de pruebas (etapa test del Dockerfile)
+        run: docker build --target test -t $IMAGE_NAME-test:${{ github.sha }} .
+      - name: Pruebas unitarias e integración dentro del contenedor
+        run: docker run --rm --network none $IMAGE_NAME-test:${{ github.sha }}
       - name: Construir imagen con metadatos de trazabilidad
         run: |
           docker build \
@@ -544,6 +551,45 @@ jobs:
             echo "- \`$REPO:latest\`"
             echo ""
             echo "Digest: \`$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Docker Hub: la misma imagen probada se publica también en el registro público de Docker.
+      # Es opcional: si faltan los secretos DOCKERHUB_USERNAME / DOCKERHUB_TOKEN se avisa y se sigue,
+      # porque production se despliega desde GHCR (por digest) y no debe bloquearse por esto.
+      - name: Comprobar credenciales de Docker Hub
+        id: dockerhub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            echo "habilitado=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "habilitado=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Sin secretos DOCKERHUB_USERNAME/DOCKERHUB_TOKEN: la imagen solo se publica en GHCR"
+          fi
+      - uses: docker/login-action@v3
+        if: steps.dockerhub.outputs.habilitado == 'true'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publicar en Docker Hub
+        if: steps.dockerhub.outputs.habilitado == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          REPO="docker.io/${DOCKERHUB_USERNAME,,}/$IMAGE_NAME"
+          VERSION="$(jq -r .version package.json)"
+          for TAG in "$VERSION" "sha-${GITHUB_SHA::7}" latest; do
+            docker tag "$IMAGE_NAME:$GITHUB_SHA" "$REPO:$TAG"
+            docker push "$REPO:$TAG"
+          done
+          {
+            echo "## Imagen publicada en Docker Hub"
+            echo "- \`$REPO:$VERSION\`"
+            echo "- \`$REPO:sha-${GITHUB_SHA::7}\`"
+            echo "- \`$REPO:latest\`"
+            echo ""
+            echo "https://hub.docker.com/r/${DOCKERHUB_USERNAME,,}/$IMAGE_NAME"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-production:

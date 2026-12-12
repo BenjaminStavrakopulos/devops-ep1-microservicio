@@ -4,6 +4,12 @@ Todos los cambios relevantes de este proyecto se documentan en este archivo.
 
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [No publicado]
+
+### Agregado
+- Pruebas unitarias e integración **dentro de un contenedor**: etapa `test` en el Dockerfile que el job *Build de imagen* construye y ejecuta sin red antes de construir la imagen final.
+- Publicación de la imagen en **Docker Hub** (además de GHCR) en el job *Publicar imagen*, con los secretos `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN`; si no están, se avisa y se sigue.
+
 ## [1.4.3] - 2026-11-29
 
 ### Documentación
