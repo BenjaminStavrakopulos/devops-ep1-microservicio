@@ -27,7 +27,7 @@ spec:
   mtls:
     mode: STRICT
   portLevelMtls:
-    9187:
+    "9187":            # entre comillas: kustomize no acepta claves numéricas en YAML
       mode: PERMISSIVE
 ---
 # Autorización por identidad (además de la NetworkPolicy por IP): a la base de datos solo se conecta
