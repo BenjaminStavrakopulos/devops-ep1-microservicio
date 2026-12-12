@@ -58,8 +58,9 @@ flowchart LR
 | **Grafana Alloy** | 1.16.0 | Agente que lee los logs de los pods y los envía a Loki |
 | **Pushgateway** | 3.11.2 | Recibe las métricas que genera el pipeline (no son de un proceso de larga duración) |
 | **postgres-exporter** | v0.21.1 | Sidecar que expone las métricas de PostgreSQL |
+| **AWS CloudWatch** (solo production) | CloudWatch Agent | Métricas de los nodos EC2 (CPU, memoria, disco, red, status checks), copia de los logs de la API, métrica de errores, alarmas y dashboard. Ver [NUBE.md](NUBE.md#monitoreo-con-aws-cloudwatch) |
 
-Todo es **software libre y se ejecuta dentro del clúster**: no depende de un proveedor de nube específico (funciona igual en kind, k3s, EKS, GKE o AKS) ni tiene costo de licencias.
+El stack de Prometheus, Grafana y Loki es **software libre y se ejecuta dentro del clúster**: no depende de un proveedor de nube específico (funciona igual en kind, k3s, EKS, GKE o AKS) ni tiene costo de licencias. En production, **AWS CloudWatch** observa además los nodos EC2 desde fuera del clúster ([NUBE.md](NUBE.md#monitoreo-con-aws-cloudwatch)).
 
 ## Los tres pilares: métricas, logs y trazabilidad
 
