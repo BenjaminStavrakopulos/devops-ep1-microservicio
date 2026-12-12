@@ -26,6 +26,20 @@ echo "::endgroup::"
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=privileged --overwrite
 
+# Si algo falla, deja en el log el estado y los logs de los pods de Istio (también los del reinicio anterior)
+diagnostico() {
+  echo "::group::Diagnóstico de Istio"
+  kubectl -n "$NS" get pods -o wide || true
+  kubectl -n "$NS" describe pods | tail -60 || true
+  for pod in $(kubectl -n "$NS" get pods -o name 2> /dev/null); do
+    echo "--- ${pod}"
+    kubectl -n "$NS" logs "$pod" --all-containers --tail 40 --previous 2> /dev/null \
+      || kubectl -n "$NS" logs "$pod" --all-containers --tail 40 || true
+  done
+  echo "::endgroup::"
+}
+trap 'diagnostico' ERR
+
 CNI_EXTRA=()
 # k3s guarda la configuración y los binarios de CNI en rutas propias; el perfil oficial "k3s" las define
 [[ "$PERFIL" == "nube" ]] && CNI_EXTRA=(--set global.platform=k3s)

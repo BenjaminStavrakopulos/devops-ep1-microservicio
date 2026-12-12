@@ -435,6 +435,10 @@ jobs:
           name: imagen-docker
       - name: Cargar imagen construida
         run: gunzip -c imagen.tar.gz | docker load
+      # kind comparte el kernel del runner: el límite por defecto de inotify (128 instancias) no alcanza para
+      # el monitoreo + Istio CNI (sus pods caen en CrashLoopBackOff). Valores recomendados por la documentación de kind
+      - name: Aumentar límites de inotify del runner (kind)
+        run: sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
       - name: Crear clúster Kubernetes (kind, 3 nodos)
         uses: helm/kind-action@v1.15.0
         with:
@@ -663,6 +667,9 @@ jobs:
           fi
           kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl get nodes -o wide
+      - name: Aumentar límites de inotify del runner (kind)
+        if: steps.destino.outputs.nube != 'true'
+        run: sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
       - name: Crear clúster Kubernetes (kind, 3 nodos)
         if: steps.destino.outputs.nube != 'true'
         uses: helm/kind-action@v1.15.0
