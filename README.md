@@ -594,51 +594,19 @@ Todo lo que pasó por apoyo de IA lo revisamos, probamos y validamos antes de in
 
 Ambos asumimos la autoría del proyecto y respondemos por su funcionamiento y por entender cada decisión técnica.
 
-### Cita sugerida (formato APA)
+### Cita sugerida 
 
 Anthropic. (2026). *Claude Code* (Claude Opus 5.5) [Modelo de lenguaje de gran tamaño]. https://claude.com/claude-code
 
 ## Conclusiones y reflexión personal
-
-### EP1
-
-#### Reflexión de Bastián Lazo
-
-Este trabajo me permitió aplicar conceptos que ya conocía de Git, pero con un nivel de orden mayor al que estaba utilizando anteriormente. Si bien estaba acostumbrado a utilizar diversas ramas, en este caso le di mayor importancia todavía a mantener ese orden e historial de trabajo en diversas ramas del repositorio.
-
-El mayor desafío fue la configuración de GitHub Actions, en concreto la gestión de credenciales en Firebase sin escribirlas directamente en el código, que era algo que pasaba por alto en mis proyectos anteriores.
-
-Esta experiencia me demostró que seguir un flujo de trabajo definido aporta demasiado valor y orden al proyecto, además de poder trabajar con más confianza al momento de implementar cambios gracias a contar con una etapa de revisión previa a su integración en producción.
-
-#### Reflexión de Benjamín Stavrakopulos
-
-Con este trabajo pude entender mejor varias cosas que antes conocía más que nada de teoría. Una de ellas fue el tema de las credenciales de Firebase, ya que al principio podría parecer normal dejarlas dentro del proyecto, pero al subirlo a GitHub eso puede terminar exponiendo información que no debería ser pública. Por eso fue importante usar los secretos de GitHub y así poder ocupar esas credenciales en el workflow sin dejarlas directamente en el repositorio.
-
-También me sirvió bastante poder hacer funcionar el workflow y ver que realmente se podía automatizar el despliegue. Antes veía DevOps más relacionado con Git, GitHub y el manejo de ramas, pero haciendo este trabajo me quedó más claro que también tiene que ver con automatizar procesos, revisar los cambios antes de subirlos y tratar de mantener el proyecto más ordenado y seguro.
-
-Más adelante se podrían agregar más pruebas automáticas al workflow y también incluir el backend, para que no solamente se revise y despliegue una parte del proyecto.
-
-### EP2
-
-#### Reflexión de Bastián Lazo
-
-En esta segunda evaluación el pipeline creció bastante, pasamos de solo automatizar el despliegue a sumar contenedores, pruebas con umbral de cobertura, análisis de seguridad, despliegue a Kubernetes y orquestación. Al principio era harta información nueva, pero a medida que fuimos armando el workflow se entendió cómo se conectaba cada parte.
-
-Lo que más me costó fue la orquestación con varias réplicas. En la EP1 el proyecto funcionaba como una sola instancia y eso no se pensaba, pero al probar el escalado apareció el problema del estado en memoria, cada réplica manejaba datos por su lado. Tuvimos que ajustar la lógica para que el estado viviera fuera del contenedor. En ese momento varias cosas teoricas pasadas en clase las comence a conectar con estos problemas que se nos fueron presentando.
-
-También me sirvió ver cómo los controles de seguridad actúan de verdad. Un PR quedó bloqueado automáticamente al detectar una dependencia vulnerable, sin que nadie tuviera que revisarlo a mano. Eso cambia la forma de trabajar, porque permite avanzar con más confianza sabiendo que hay etapas que revisan antes de llegar a producción. Mi aporte al trabajo en pareja estuvo en la parte de orquestación con Kubernetes y en varias etapas del pipeline de pruebas y validaciones.
-
-#### Reflexión de Benjamín Stavrakopulos
-
-En esta segunda evaluación pude profundizar bastante más en lo que significa trabajar con DevOps, ya que pasamos de tener un pipeline relativamente sencillo a implementar un flujo mucho más completo, donde se integran pruebas automatizadas, análisis de seguridad, contenedores y despliegues con Kubernetes.
-
-Una de las cosas que más me sirvió fue trabajar con Docker y Kubernetes, porque pude entender mejor cómo funciona una aplicación cuando necesita ejecutarse en diferentes entornos y soportar varias instancias al mismo tiempo. También aprendí la importancia de utilizar una base de datos externa, como PostgreSQL, en lugar de depender únicamente de la memoria de la aplicación, especialmente cuando se trabaja con múltiples réplicas.
-
-Otro aspecto que considero importante fue implementar controles de seguridad dentro del pipeline. Al principio podía parecer que eran pasos adicionales, pero al ver cómo una dependencia vulnerable podía bloquear automáticamente un Pull Request, entendí que estas herramientas cumplen un papel fundamental para evitar que errores o problemas de seguridad lleguen a producción.
-
-En general, este trabajo me permitió llevar a la práctica muchos de los conceptos vistos en clases y entender cómo se relacionan entre sí dentro de un proyecto real. Creo que uno de los mayores aprendizajes fue darme cuenta de que DevOps no consiste solamente en automatizar despliegues, sino también en mantener un proceso de desarrollo ordenado, seguro y confiable. Sin duda, hay aspectos que todavía puedo seguir mejorando, pero siento que esta experiencia me entregó una base mucho más sólida para enfrentar proyectos de este tipo en el futuro.
-
 ### EP3
+
+#### Reflexión de Benjamín Stavrakopulos
+Durante este trabajo fui aprendiendo varias cosas que al principio no tenía tan claras, especialmente sobre cómo se relacionan las distintas herramientas que fuimos incorporando al proyecto. A medida que avanzábamos en las evaluaciones, el trabajo se fue haciendo más complejo y tuvimos que ir resolviendo distintos problemas, lo que me ayudó a entender mejor cómo funciona todo en la práctica.
+Una de las cosas que más me costó fue el despliegue en AWS, principalmente por las conexiones con la nube y las limitaciones que nos encontramos al utilizar los 100 dólares de créditos gratuitos que ofrece la plataforma al crear una cuenta. Esto nos obligó a buscar alternativas y ajustar algunas cosas para lograr que el despliegue funcionara correctamente, lo que también fue una parte importante de mi aprendizaje.
+
+
+
 
 #### Reflexión de Bastián Lazo
 
@@ -650,7 +618,6 @@ Algo que me pareció bastante interesante fue poder visualizar las métricas de 
 
 Haciendo una comparación con la primera evaluación, considero que el proyecto evolucionó bastante y que a medida que fuimos incorporando nuevas herramientas pude conectar diversos conceptos vistos en clases. Esta experiencia también me permitió identificar varias cosas que pasaba por alto en mis proyectos anteriores. Me quedo principalmente con la importancia de mantener un flujo de trabajo automatizado, seguro y que permita detectar problemas de manera temprana, algo que espero aplicar en mis futuros proyectos.
 
-## Autores
 
-- **Bastián Lazo** – [@BastianLazo](https://github.com/BastianLazo)
-- **Benjamín Stavrakopulos** – [@BenjaminStavrakopulos](https://github.com/BenjaminStavrakopulos)
+
+
