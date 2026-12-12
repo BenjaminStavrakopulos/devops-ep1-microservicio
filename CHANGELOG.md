@@ -6,8 +6,10 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [No publicado]
 
+## [1.5.1] - 2026-12-12
+
 ### Documentación
-- Sección de la EFT en el README con las evidencias de la versión 1.5.0 en production: pruebas dentro del contenedor, Istio en el clúster de AWS, mTLS medido por la compuerta de SLO y pruebas de orquestación.
+- Sección de la EFT en el README con las evidencias de la versión 1.5.0 en production: pruebas dentro del contenedor, Istio en el clúster de AWS, mTLS medido por la compuerta de SLO y pruebas de orquestación (#68).
 
 ## [1.5.0] - 2026-12-11
 
@@ -142,7 +144,8 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 ### Agregado
 - Versión inicial del microservicio: `GET /health`, `GET /api/productos`, `GET /api/productos/:id` y `POST /api/productos`.
 
-[No publicado]: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/compare/v1.5.0...HEAD
+[No publicado]: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/compare/v1.4.3...v1.5.0
 [1.4.3]: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/BenjaminStavrakopulos/devops-ep1-microservicio/compare/v1.4.1...v1.4.2
