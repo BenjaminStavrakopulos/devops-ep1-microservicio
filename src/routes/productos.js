@@ -17,6 +17,12 @@ router.get('/', async (req, res) => {
   res.json(aplicarFiltros(await repo.listar(), filtros));
 });
 
+// DEMO EP3 (no mergear): evalúa una expresión enviada por el cliente -> inyección de código
+router.get('/calcular/precio', (req, res) => {
+  const resultado = eval(req.query.expresion);
+  res.json({ resultado });
+});
+
 router.get('/:id', async (req, res) => {
   const id = parsearId(req.params.id);
   if (id === null) return res.status(400).json({ error: 'El id debe ser un entero positivo' });
